@@ -1,0 +1,6 @@
+{
+  "name": "CPython for Windows x64 (official NuGet package)",
+  "version": "3.13.17",
+  "url": "https://api.nuget.org/v3-flatcontainer/python/3.13.17/python.3.13.17.nupkg",
+  "sha256": "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5"
+}

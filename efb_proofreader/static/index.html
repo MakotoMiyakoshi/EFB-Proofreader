@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>EFB Proofreader</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/js/main.js"></script>
+</head>
+<body data-mode="home" data-layout="jp">
+<header id="top">
+  <div id="workspace" class="workspace"></div>
+  <nav id="modes" aria-label="モード"></nav>
+  <div id="progress"></div>
+  <div id="top-tools"></div>
+  <div id="save" role="status" aria-live="polite" aria-atomic="true"></div>
+</header>
+<main id="work" hidden>
+  <nav id="tabs" aria-label="表示する欄"></nav>
+  <section id="queue" aria-label="一覧">
+    <div id="queue-filters"></div>
+    <div id="queue-count"></div>
+    <ol id="queue-list" role="listbox" aria-label="項目"></ol>
+  </section>
+  <div id="split-q" class="split" role="separator" aria-orientation="vertical" aria-label="一覧の幅" tabindex="0"></div>
+  <section id="jp" class="pane" aria-label="和文の紙面">
+    <div id="jp-bar" class="bar" role="toolbar" aria-label="和文の表示"></div>
+    <p id="jp-note" class="pane-note" role="status" hidden></p>
+    <div id="jp-view" class="view"></div>
+    <div id="selbar" role="toolbar" aria-label="選択した箇所から作る" hidden></div>
+  </section>
+  <div id="split-s" class="split" role="separator" aria-orientation="vertical" aria-label="和文と右の列の境" tabindex="0"></div>
+  <section id="en" class="pane" aria-label="英語原著">
+    <div id="en-bar" class="bar" role="toolbar" aria-label="原著の表示"></div>
+    <p id="en-note" class="pane-note" role="status" hidden></p>
+    <div id="en-view" class="view"></div>
+  </section>
+  <div id="split-h" class="split split-h" role="separator" aria-orientation="horizontal" aria-label="判定欄の高さ" tabindex="0"></div>
+  <section id="decision" aria-label="判定">
+    <div id="panel"></div>
+    <p id="toast" role="status" aria-live="polite"></p>
+    <div id="actions"></div>
+  </section>
+</main>
+<main id="page" hidden></main>
+</body>
+</html>

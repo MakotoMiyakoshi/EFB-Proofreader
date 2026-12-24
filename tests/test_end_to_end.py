@@ -1,0 +1,121 @@
+"""From two proof files to a checked return file, with real worker processes. Uses the invented demo spread."""
+
+import hashlib
+import json
+import time
+
+import pymupdf
+import pytest
+
+from efb_proofreader import config, demo
+from efb_proofreader.outputs import Outputs
+from efb_proofreader.service import Service
+from efb_proofreader.workers import Workers
+
+BASE = {"schema": 1, "project": "DEMO", "chapter": "ch01", "source": "synthetic", "document": "DEMO", "printed": "10", "sheet": 1, "side": "left", "english": "", "english_sheet": None,
+        "locator": "", "before": "", "after": "", "target": "", "reason": "内部の理由", "priority": "B"}
+
+
+def wait(job, seconds=120):
+    end = time.time() + seconds
+    while job.state == "running" and time.time() < end:
+        time.sleep(0.05)
+    assert job.state == "done", (job.state, job.message, job.error)
+    return job.result
+
+
+def settle(s, seconds=180):
+    end = time.time() + seconds
+    while time.time() < end:
+        time.sleep(0.1)
+        jobs = list(s.jobs.values())
+        if jobs and all(j.state != "running" for j in jobs) and any(j.kind == "analyse" for j in jobs):
+            break
+    assert all(j.state == "done" for j in s.jobs.values()), [(j.kind, j.state, j.error) for j in s.jobs.values()]
+
+
+@pytest.fixture(scope="module")
+def ready(tmp_path_factory):
+    root = tmp_path_factory.mktemp("通し 試験")
+    src = root / "入力"
+    src.mkdir()
+    clean = demo.make_clean(src / "clean.pdf")
+    demo.make_marked_scan(src / "marked.pdf", src / "clean.pdf")
+    before = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in src.iterdir()}
+    ws = config.Workspace(root / "data", "test", 8765, "DEMO", [config.ChapterFiles("ch01", "第1章", str(src / "marked.pdf"), str(src / "clean.pdf"))])
+    s = Service(ws, Workers(interactive=2, batch=3), durable=False)
+    s.start()
+    settle(s)
+    yield s, clean, src, before
+    s.close()
+    assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in src.iterdir()} == before
+
+
+def test_analysis_connects_scan_and_print(ready):
+    s, *_ = ready
+    ch = s.chapter("ch01")
+    assert [x["clean_sheet"] for x in ch["marked"]["sheets"]] == [1, 2] and all(x["registered"] for x in ch["marked"]["sheets"])
+    assert [lf["printed"] for lf in ch["marked"]["sheets"][0]["leaves"]] == ["10", "11"]
+    assert len(s.store.notes("ch01")) >= 1 and not s.state_warnings("ch01")
+
+
+def test_import_decide_export_and_check(ready):
+    s, clean, *_ = ready
+    text = json.loads(s.text(s.store.sources("ch01")["clean"], 1).read_text(encoding="utf-8"))
+    body = [ln for ln in text["lines"] if ln["role"] == "body" and ln["side"] == "left"]
+    pick = lambda n, a, b: "".join(c[0] for c in text["chars"][body[n]["from"] + a:body[n]["from"] + b])  # noqa: E731
+    rows = [{**BASE, "id": "E01", "kind": "replace", "quote": pick(0, 0, 4), "after": pick(0, 4, 10), "target": "訂正した語"},
+            {**BASE, "id": "E02", "kind": "delete", "quote": pick(1, 2, 5), "before": pick(1, 0, 2), "after": pick(1, 5, 12)},
+            {**BASE, "id": "E03", "kind": "insert", "quote": pick(2, 0, 6), "edge": "after", "target": "挿入文"},
+            {**BASE, "id": "E04", "kind": "replace", "quote": "紙面にない表記", "target": "別"}]
+    p = s.import_preview("e.jsonl", "\n".join(json.dumps(r, ensure_ascii=False) for r in rows).encode())
+    assert not p["errors"], p["errors"]
+    r = s.import_commit(p["token"], False)
+    assert r["added"] == 4
+    settle(s)
+    items = {i["id"]: i for i in s.store.items("ch01")}
+    assert [items[k]["position"] for k in ("E01", "E02", "E03", "E04")] == ["proposed", "proposed", "proposed", "missing"], {k: v["anchors"]["marked"]["evidence"] for k, v in items.items()}
+    for k in ("E01", "E03", "E04"):
+        i = items[k]
+        s.store.decide(i["uid"], "accept", 0, seen={"anchor_revision": i["anchors"]["marked"]["revision"]})
+    s.store.decide(items["E02"]["uid"], "reject", 0)
+    out = Outputs(s)
+    v = out.survey("ch01")
+    assert [x["id"] for x in v["excluded"]] == ["E04"] and len(v["included"]) == 2
+    res = wait(out.start("ch01", ["pdf", "submission", "internal", "excel"], "trial"), 240)
+    assert [f["state"] for f in res["files"]] == ["ok"] * 4
+    path, x = out.file(res["files"][0]["id"])
+    assert {m["id"] for m in x["items"]} == {"E01", "E03"} and x["checks"]["ok"]
+    doc = pymupdf.open(path)
+    found = "".join((a.info.get("content") or "") for p in doc for a in p.annots())
+    assert "訂正した語" in found and "挿入文" in found and "内部の理由" not in found
+    n = sum(1 for p in doc for _ in p.annots())
+    doc.close()
+    again = wait(out.start("ch01", ["pdf"], "trial"), 240)
+    doc = pymupdf.open(out.file(again["files"][0]["id"])[0])
+    assert sum(1 for p in doc for _ in p.annots()) == n
+    doc.close()
+    assert out.thumb(res["files"][0]["id"], 0).stat().st_size > 1000
+
+
+def test_selection_on_the_scan_becomes_a_correction(ready):
+    s, *_ = ready
+    src = s.store.sources("ch01")
+    t = json.loads(s.text(src["marked"], 1).read_text(encoding="utf-8"))
+    ln = [x for x in t["lines"] if x["role"] == "body" and x["side"] == "right"][1]
+    i = s.new_item({"ch": "ch01", "kind": "replace", "doc": src["marked"], "sheet": 1, "side": "right", "range": {"from": ln["from"] + 1, "to": ln["from"] + 4}, "target": "新しい", "accept": True})
+    assert i["exportable"] and i["quote"] == "".join(c[0] for c in t["chars"][ln["from"] + 1:ln["from"] + 4]) and i["printed"] == "11"
+    r, c = i["anchors"]["marked"]["rect"], t["chars"][ln["from"] + 1]
+    assert abs(r[0] - c[1]) < 1 and abs(r[1] - c[2]) < 1.5
+    box = s.new_item({"ch": "ch01", "kind": "query", "doc": src["marked"], "sheet": 2, "side": "left", "rect": [100, 100, 160, 130], "target": "確認してください", "accept": True})
+    assert box["exportable"] and box["anchors"]["marked"]["rect"] == [100, 100, 160, 130]
+
+
+def test_a_crashing_worker_is_replaced(ready):
+    import os
+    s, *_ = ready
+    pid = s.workers.fast.run("ping")
+    os.kill(pid, 9)
+    time.sleep(0.3)
+    assert s.workers.fast.run("ping") != pid
+    assert s.image(s.store.sources("ch01")["marked"], 1, 1.0).exists()
