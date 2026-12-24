@@ -192,6 +192,33 @@ def stop(args) -> int:
     return 1
 
 
+def carry_items(args) -> int:
+    """Take the user's own items from another workspace into this one, which must not be running."""
+    from .carry import carry
+    from .store import Store, StoreError
+    ws, src = config.load(args.data, args.workspace), config.load(args.data, args.source)
+    if ws.kind == src.kind or not ws.db.exists() or not src.db.exists():
+        say("移す元か先の作業領域がありません。先に一度、移す先を起動してください。", error=True)
+        return 2
+    lock = Lock(ws.dir / "app.lock")
+    if not lock.acquire():
+        say("移す先が起動しています。終了してから、もう一度実行してください。", error=True)
+        return 3
+    try:
+        store = Store(ws.db, ws.kind)
+        try:
+            r = carry(src.db, src.kind, store)
+        finally:
+            store.close()
+    except StoreError as e:
+        say(e.message, error=True)
+        return 5
+    finally:
+        lock.release()
+    say(f"移した項目 {len(r['carried'])}件、すでにある項目 {len(r['present'])}件、内容が一致しない項目 {len(r['different'])}件、移していない朱書きの記入 {r['notes_not_carried']}件")
+    return 1 if r["different"] else 0
+
+
 def configure(args) -> int:
     """Take over the list of input files written by the inventory stage."""
     d = json.loads(Path(args.inputs).read_text(encoding="utf-8-sig"))
@@ -218,6 +245,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--print-url", action="store_true")
     s.set_defaults(fn=open_running)
     sub.add_parser("stop").set_defaults(fn=stop)
+    s = sub.add_parser("carry")
+    s.add_argument("--from", dest="source", choices=list(config.KINDS), default="test")
+    s.set_defaults(fn=carry_items)
     s = sub.add_parser("configure")
     s.add_argument("--inputs", required=True, help="app_inputs.json of the inventory stage")
     s.add_argument("--project", default="BOOK", help="identifier used in candidate files")
