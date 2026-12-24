@@ -31,7 +31,9 @@ export function setDraft(item, final) {
   if (had !== S.drafts.has(item.uid)) emit('drafts');
 }
 
+const isMessage = (kind) => kind === 'query' || kind === 'equation'; // their text speaks about the passage and never replaces it
 function changeView(item, final) {
+  if (isMessage(item.kind)) return [row('現行', h('p', { class: 'jp' }, item.before && h('span', { class: 'ctx', text: item.before }), item.quote ? h('mark', { text: item.quote }) : h('span', { class: 'ctx', text: '（矩形で囲んだ箇所）' }), item.after && h('span', { class: 'ctx', text: item.after })))];
   const parts = item.kind === 'insert' ? [{ op: 'ins', text: final.target }] : diffChars(item.quote, item.kind === 'delete' ? '' : final.target);
   const side = (skip) => parts.filter((p) => p.op !== skip).map((p) => (p.op === 'same' ? p.text : h(p.op === 'del' ? 'del' : 'ins', { text: p.text })));
   const ctx = (t) => t && h('span', { class: 'ctx', text: t });
@@ -87,7 +89,7 @@ export function renderPanel() {
     state.textContent = changed ? (d.status === 'accepted' ? '未送信。採用を押すと、直した文で採用し直します' : '未送信。採用を押すと、この文で採用します') : d.edited ? '原案から修正済み' : '';
     state.classList.toggle('warn', changed);
     const line = $('next-line');
-    if (line && !index) { const fresh = changeView(item, now)[1].querySelector('#next-line'); line.replaceWith(fresh); }
+    if (line && !index && !isMessage(item.kind)) { const fresh = changeView(item, now)[1].querySelector('#next-line'); line.replaceWith(fresh); }
     $('restore').hidden = sameFinal(now, { ...now, ...original(item) });
     renderActions();
   };
@@ -107,7 +109,7 @@ export function renderPanel() {
         item.english ? row('原文', h('p', { class: 'en', lang: 'en', text: item.english })) : row('原文', h('p', { class: 'dim', text: index ? '—' : '引用は登録されていません。右上の原著を参照してください。' })),
         !index && changeView(item, final), index && row('紙面', h('p', { class: 'jp' }, h('span', { class: 'ctx', text: item.before }), h('mark', { text: item.quote }), h('span', { class: 'ctx', text: item.after })))),
       h('div', { class: 'p-col' },
-        row(index ? '見出し' : item.kind === 'query' ? '照会文' : '確定文', [input, h('div', { class: 'under' }, state, h('button', { type: 'button', id: 'restore', class: 'link', text: '原案に戻す', onclick: () => { setDraft(item, { ...finalOf(item), ...original(item) }); renderPanel(); } }))], 'f-final'),
+        row(index ? '見出し' : item.kind === 'query' ? '照会文' : item.kind === 'equation' ? '訂正の指示' : '確定文', [input, h('div', { class: 'under' }, state, h('button', { type: 'button', id: 'restore', class: 'link', text: '原案に戻す', onclick: () => { setDraft(item, { ...finalOf(item), ...original(item) }); renderPanel(); } }))], 'f-final'),
         item.reason && row('根拠', [h('p', { class: 'reason', text: item.reason }), h('p', { class: 'dim small', text: '内部用。提出文には出ません。' })]))));
   refresh();
   if (dirty) state.classList.add('warn');

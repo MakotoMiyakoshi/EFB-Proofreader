@@ -58,8 +58,8 @@ math mtable[columnspacing="0em"] > mtr > mtd:nth-child(2n+3) { padding-left: 2em
 math menclose[notation="box"] { border: 1px solid currentColor; padding: 0.2em; }
 math menclose[notation="top"] { border-top: 0.06em solid currentColor; padding-top: 0.1em; }
 math menclose[notation="bottom"] { border-bottom: 0.06em solid currentColor; padding-bottom: 0.1em; }
-math menclose[notation="updiagonalstrike"] { background: linear-gradient(to top left, transparent 48%, currentColor 49%, currentColor 51%, transparent 52%); }
-math menclose[notation="downdiagonalstrike"] { background: linear-gradient(to top right, transparent 48%, currentColor 49%, currentColor 51%, transparent 52%); }
+math menclose[notation="updiagonalstrike"] { background: linear-gradient(to top left, transparent calc(50% - 0.06em), currentColor calc(50% - 0.04em), currentColor calc(50% + 0.04em), transparent calc(50% + 0.06em)); }
+math menclose[notation="downdiagonalstrike"] { background: linear-gradient(to top right, transparent calc(50% - 0.06em), currentColor calc(50% - 0.04em), currentColor calc(50% + 0.04em), transparent calc(50% + 0.06em)); }
 """.strip()
 
 

@@ -316,6 +316,18 @@ def test_damaged_source_is_rewritten_and_reported(vector, tmp_path):
     assert any("全体を書き直し" in w for w in r.warnings)
 
 
+def test_side_effects_of_rendering_never_reach_the_output(vector, tmp_path, monkeypatch):
+    """MuPDF completes the structure tree of some tagged files in memory while it renders them."""
+    real = E.measure
+
+    def measure(page):
+        page.parent.xref_set_key(page.xref, "Touched", "true")
+        return real(page)
+    monkeypatch.setattr(E, "measure", measure)
+    r = E.build(vector[0], tmp_path / "o.pdf", [E.AnnotOp("K", "delete", 1, [vector[1][0].word(2, 5, 3)])], None, None, now=NOW)
+    assert r.verify.ok and b"Touched" not in (tmp_path / "o.pdf").read_bytes()
+
+
 def bad_requests(p: Page) -> list[tuple[str, E.AnnotOp | list[E.AnnotOp]]]:
     q = p.word(2, 5, 3)
     far = [v + 5000 for v in q]

@@ -52,7 +52,7 @@ function itemRow(i) {
       h('span', { class: `row-kind k-${i.kind}` }, sample(i.kind), h('span', { text: KIND[i.kind].label })),
       h('span', { class: 'row-page', text: i.printed ? `p.${i.printed}${SIDE[i.side] || ''}` : '頁未定' })),
     h('div', { class: 'row-b' }, h('span', { class: 'row-text' }, term ? [h('span', { text: term.head }), h('span', { class: 'dim', text: `　${term.reading || ''}` })]
-      : [h('span', { class: 'was', text: i.quote || '（矩形）' }), h('span', { class: 'arrow', text: i.kind === 'insert' ? '＋' : '→' }), h('span', { text: i.kind === 'delete' ? '削除' : target || '—' })]),
+      : [h('span', { class: 'was', text: i.quote || '（矩形）' }), h('span', { class: 'arrow', text: i.kind === 'insert' ? '＋' : i.kind === 'query' || i.kind === 'equation' ? '：' : '→' }), h('span', { text: i.kind === 'delete' ? '削除' : target || '—' })]),
     h('span', { class: 'row-flags' }, i.position !== 'verified' && i.position !== 'proposed' && h('b', { class: 'warn', text: POSITION[i.position].label }), (i.flags || []).some((f) => f.startsWith('duplicate')) && h('b', { class: 'warn', text: '重複' }), S.drafts.has(i.uid) && h('b', { class: 'warn', text: '未送信' }), i.priority === 'A' && h('b', { class: 'prio', text: 'A' }))));
 }
 function noteRow(n) {

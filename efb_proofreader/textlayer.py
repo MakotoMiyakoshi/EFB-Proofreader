@@ -790,7 +790,7 @@ def _with_scripts(g: _Glyph, scripts: dict[int, list[_Glyph]]) -> list[_Glyph]:
 
 def _trim_cells(glyphs: list[_Glyph]) -> None:
     """Where two cells of one row overlap, cut the blank side bearings of full-width symbols set solid."""
-    by_row = sorted(glyphs, key=lambda g: g.x0)
+    by_row = sorted((g for g in glyphs if g.x1 - g.x0 > 0.3), key=lambda g: g.x0)  # not the empty cells inside ligatures
     for a, b in zip(by_row, by_row[1:]):
         if abs(a.base - b.base) > 0.1 * a.size or a.x1 <= b.x0 + 0.01:
             continue
@@ -1522,11 +1522,11 @@ def _baseline(c: Char) -> float:
 
 
 def _union_quad(chars: list[Char]) -> Quad:
-    """Smallest cell around characters of one line, in the orientation of its first character."""
-    q = chars[0].quad
+    """Smallest cell around characters of one line, in the direction in which they are written."""
+    q = max(chars, key=_advance_of).quad
     n = math.dist((q[0], q[1]), (q[2], q[3]))
     dx, dy = ((q[2] - q[0]) / n, (q[3] - q[1]) / n) if n > 1e-6 else (1.0, 0.0)
-    # signed coordinates along the writing direction and across it, measured from the first corner
+    # signed coordinates along the writing direction and across it, measured from a corner of that character
     along, across = [], []
     for c in chars:
         for j in range(0, 8, 2):
@@ -1580,8 +1580,14 @@ def underlines(page, sheet_text: SheetText) -> list[Underline]:
                     row.append((k, x0, x1, y0 + ASCENT * c.size, c.size))
             if row:
                 cells.append((ln, row))
+    strokes: list[list[float]] = []  # a rule is often drawn in pieces, one for each change of font
+    for x0, x1, y in sorted(hor, key=lambda h: (round(h[2], 1), h[0])):
+        if strokes and abs(strokes[-1][2] - y) < 0.15 and x0 - strokes[-1][1] < 0.3:
+            strokes[-1][1] = max(strokes[-1][1], x1)
+        else:
+            strokes.append([x0, x1, y])
     pieces = []
-    for x0, x1, y in hor:
+    for x0, x1, y in strokes:
         if x1 - x0 < 3:
             continue
         best = None
@@ -1591,15 +1597,18 @@ def underlines(page, sheet_text: SheetText) -> list[Underline]:
             if not flat or sum(t[2] - t[1] for t in under) < 0.7 * (x1 - x0):
                 continue
             # the rule also runs under the empty half of a full-width bracket or comma
-            first, last = (sheet_text.chars[t[0]].c for t in (flat[0], flat[-1]))
-            if abs(flat[0][1] - x0) < (0.4 + 0.5 * (first in _RIGHT_HALF)) * flat[0][4] and abs(flat[-1][2] - x1) < (0.6 + 0.5 * (last in _LEFT_HALF)) * flat[-1][4]:
+            first, last = min(under, key=lambda t: t[1]), max(under, key=lambda t: t[2])
+            free_0 = 0.4 + 0.5 * (sheet_text.chars[first[0]].c in _RIGHT_HALF)
+            free_1 = 0.6 + 0.5 * (sheet_text.chars[last[0]].c in _LEFT_HALF)
+            if abs(first[1] - x0) < free_0 * flat[0][4] and abs(last[2] - x1) < free_1 * flat[-1][4]:
                 best = (ln, under)
         if best is None:
             continue
         ln, under = best
         size = max(t[4] for t in under)
-        blocked = any(0 < t[3] - y and (t[3] - ASCENT * t[4]) - y < 0.25 * size and x0 - 0.5 <= (t[1] + t[2]) / 2 <= x1 + 0.5
-                      for _, row in cells for t in row if t not in under)
+        # a character hanging directly below the rule is a denominator, so the rule is a fraction bar
+        blocked = any(t[3] - y > 0.5 * t[4] and (t[3] - ASCENT * t[4]) - y < 0.25 * size and x0 - 0.5 <= (t[1] + t[2]) / 2 <= x1 + 0.5
+                      for _, row in cells for t in row)
         if not blocked:
             pieces.append((sheet_text.lines.index(ln), [t[0] for t in under]))
     pieces.sort(key=lambda p: (p[0], p[1][0]))

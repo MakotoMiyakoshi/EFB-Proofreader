@@ -1,0 +1,71 @@
+// Bringing in correction candidates: look first, then commit; differences to stored candidates are settled one by one.
+import { h, replace } from './dom.js';
+import { api } from './api.js';
+import { dialog, toast } from './dialog.js';
+import { follow, progress } from './jobs.js';
+import { diffChars } from './diff.js';
+import { KIND } from './labels.js';
+
+const count = (label, n, cls) => h('div', { class: `n ${n ? cls || '' : 'is-zero'}` }, h('b', { text: String(n) }), h('span', { text: label }));
+const failed = (title, e) => dialog({ title, body: h('p', { text: e.message }), actions: [{ label: '閉じる', value: null, primary: true }] });
+
+export function pickFile(onFile) {
+  const input = h('input', { type: 'file', accept: '.jsonl,.ndjson,.json,.txt' });
+  input.addEventListener('change', () => { if (input.files[0]) onFile(input.files[0]); });
+  input.click();
+}
+
+/** Resolves to true when something was added. */
+export async function importFile(file) {
+  let p;
+  try { p = await api.importPreview(file); } catch (e) { await failed('ファイルを読めませんでした', e); return false; }
+  const good = p.counts.new + p.counts.same + p.counts.changed, useful = p.counts.new + p.counts.changed;
+  const list = (title, rows, text) => rows.length > 0 && h('section', null, h('h3', { text: `${title}（${rows.length}件）` }), h('div', { class: 'scroll' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, ['行', 'ID', '内容'].map((t) => h('th', { text: t })))),
+    h('tbody', null, rows.slice(0, 300).map((r) => h('tr', null, h('td', { text: r.line ?? '' }), h('td', { text: r.id || '—' }), h('td', { text: text(r) }))))), rows.length > 300 && h('p', { class: 'dim', text: `ほか ${rows.length - 300}件` })));
+  const choice = await dialog({
+    title: '候補の取り込み', wide: true,
+    body: [h('p', { class: 'where', text: `${file.name}　${p.lines}行` }),
+      h('div', { class: 'nums' }, count('新しい候補', p.counts.new), count('登録済みと同じ', p.counts.same), count('登録済みと内容が違う', p.counts.changed, 'warn'), count('誤りのある行', p.errors.length, 'bad'), count('頁の指定なし', p.counts.without_place, 'warn'), count('別の版', p.counts.other_version, 'warn')),
+      Object.keys(p.per_chapter).length > 0 && h('p', { text: `章ごとの件数：${Object.entries(p.per_chapter).map(([c, n]) => `${c} ${n}件`).join('、')}` }),
+      p.counts.changed > 0 && h('p', { text: '内容が違う候補は上書きしません。取り込んだあと、一件ずつ選べます。' }),
+      list('誤り', p.errors, (r) => (r.messages || []).join(' ')), list('注意', p.warnings, (r) => r.message),
+      h('p', { class: 'dim', text: 'すべて未判定で入ります。取り込む前に自動でバックアップします。' })],
+    actions: [{ label: 'やめる', value: false }, ...(useful ? [{ label: p.errors.length ? `正しい${good}行だけ取り込む` : `${useful}件を取り込む`, value: true, primary: true }] : [])],
+  });
+  if (!choice) return false;
+  let r;
+  try { r = await api.importCommit(p.token, p.errors.length > 0); } catch (e) { await failed('取り込めませんでした', e); return false; }
+  if (r.job) {
+    const box = h('div', { class: 'jobline' }), closed = dialog({ title: '紙面の位置を探しています', body: [box, h('p', { class: 'dim', text: '閉じても処理は続きます。' })], actions: [{ label: '閉じる', value: null }], id: 'job' });
+    await Promise.race([closed, follow(r.job, (j) => progress(box, j)).catch((e) => toast(e.message, 'error'))]);
+    closed.close?.();
+  }
+  toast(`${r.added}件を取り込みました。${r.same ? `同じ内容の${r.same}件は変えていません。` : ''}${r.conflicts ? `食い違いが${r.conflicts}件あります。` : ''}`, r.conflicts ? 'warn' : 'info');
+  return true;
+}
+
+const FIELDS = [['kind', '種別'], ['printed', '印刷頁'], ['quote', '現行'], ['before', '直前'], ['after', '直後'], ['target', '訂正案'], ['english', '原文'], ['reason', '根拠'], ['priority', '重要度']];
+const shown = (p, k) => (k === 'kind' ? (KIND[p.kind] || {}).label || p.kind : p[k] === null || p[k] === undefined ? '' : String(p[k]));
+function sides(a, b, k) {
+  const x = shown(a, k), y = shown(b, k), parts = x === y ? null : diffChars(x, y);
+  const cell = (skip, text) => h('td', { class: 'jp' }, parts ? parts.filter((q) => q.op !== skip).map((q) => (q.op === 'same' ? q.text : h(q.op, { text: q.text }))) : h('span', { class: 'ctx', text: text || '—' }));
+  return [cell('ins', x), cell('del', y)];
+}
+/** Go through the open differences of a chapter. Resolves to the number settled. */
+export async function settleConflicts(ch) {
+  let list, done = 0;
+  try { list = await api.conflicts(ch); } catch (e) { await failed('食い違いを読めませんでした', e); return 0; }
+  for (const [i, c] of list.entries()) {
+    const term = (p) => (p.term ? [p.term.head, p.term.reading, p.term.en].filter(Boolean).join('／') : '');
+    const rows = [...FIELDS.filter(([k]) => shown(c.existing, k) || shown(c.incoming, k)).map(([k, l]) => h('tr', { class: shown(c.existing, k) === shown(c.incoming, k) ? 'same' : null }, h('th', { text: l }), sides(c.existing, c.incoming, k))),
+      (c.existing.term || c.incoming.term) && h('tr', null, h('th', { text: '索引語' }), h('td', { text: term(c.existing) }), h('td', { text: term(c.incoming) }))];
+    const choice = await dialog({
+      title: `${c.ext_id}：同じIDで内容が違います（${i + 1}／${list.length}）`, wide: true,
+      body: h('table', { class: 'compare' }, h('thead', null, h('tr', null, h('th'), h('th', { text: 'いまの候補' }), h('th', { text: '取り込んだ内容' }))), h('tbody', null, rows)),
+      actions: [{ label: 'あとで決める', value: null }, { label: 'いまの候補を残す', value: 'keep' }, { label: '新しい内容に替える（未判定に戻ります）', value: 'use', primary: true }],
+    });
+    if (!choice) break;
+    try { await api.resolveConflict(c.id, choice === 'use'); done += 1; } catch (e) { await failed('保存できませんでした', e); break; }
+  }
+  return done;
+}

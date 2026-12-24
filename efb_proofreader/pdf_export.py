@@ -1320,6 +1320,9 @@ def _rename_new(tmp: Path, out: Path) -> None:
 
 def _annotate(path: Path, ops: Sequence[AnnotOp], style: Style, test_stamp: str | None, now: datetime, report: BuildReport) -> None:
     doc = pymupdf.open(path, filetype="pdf")
+    # Rendering can alter a document in memory (MuPDF adds missing parent links to the structure tree of
+    # tagged files), and an incremental save would write that. Only this second handle is ever rendered.
+    view = pymupdf.open(stream=path.read_bytes(), filetype="pdf")
     try:
         if doc.needs_pass:
             raise ExportError(["このPDFはパスワードで保護されています。"])
@@ -1355,7 +1358,7 @@ def _annotate(path: Path, ops: Sequence[AnnotOp], style: Style, test_stamp: str 
         for sheet in range(1, len(geoms) + 1):
             mine = by_sheet.get(sheet, [])
             if mine or test_stamp:
-                _write_sheet(w, sheet, mine, geoms[sheet - 1], test_stamp, report, existing)
+                _write_sheet(w, sheet, mine, geoms[sheet - 1], measure(view[sheet - 1]), test_stamp, report, existing)
         report.fonts = w.finish()
         report.annotations = w.count
         report.sheets = sorted(by_sheet)
@@ -1370,14 +1373,13 @@ def _annotate(path: Path, ops: Sequence[AnnotOp], style: Style, test_stamp: str 
             doc.close()
             path.write_bytes(full)
     finally:
+        view.close()
         if not doc.is_closed:
             doc.close()
 
 
-def _write_sheet(w: Writer, sheet: int, ops: list[AnnotOp], g: SheetGeom, test_stamp: str | None, report: BuildReport, existing) -> None:
-    page = w.doc[sheet - 1]
+def _write_sheet(w: Writer, sheet: int, ops: list[AnnotOp], g: SheetGeom, area: Sheet, test_stamp: str | None, report: BuildReport, existing: dict[str, int]) -> None:
     style = w.style
-    area = measure(page)
     if test_stamp:
         _write_stamp(w, sheet, g, area, test_stamp)
     notes: dict[str, Note] = {}

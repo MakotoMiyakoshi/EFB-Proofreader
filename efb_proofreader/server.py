@@ -26,7 +26,8 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 
 
 def _page_files() -> dict[str, tuple[bytes, str]]:
-    return {p.relative_to(STATIC).as_posix(): (p.read_bytes(), TYPES[p.suffix]) for p in STATIC.rglob("*") if p.is_file() and p.suffix in TYPES}
+    from .math_omml import PREVIEW_CSS
+    return {"math.css": (PREVIEW_CSS.encode("utf-8"), TYPES[".css"]), **{p.relative_to(STATIC).as_posix(): (p.read_bytes(), TYPES[p.suffix]) for p in STATIC.rglob("*") if p.is_file() and p.suffix in TYPES}}
 
 
 class Body(BaseModel):

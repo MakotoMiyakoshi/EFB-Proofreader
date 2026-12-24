@@ -10,15 +10,15 @@ export class ApiError extends Error {
 
 const TIMEOUT_MS = 15000;
 
-async function call(method, path, body, { timeout = TIMEOUT_MS, signal } = {}) {
+async function call(method, path, body, { timeout = TIMEOUT_MS, signal, raw = false } = {}) {
   const abort = new AbortController();
   const timer = timeout ? setTimeout(() => abort.abort('timeout'), timeout) : 0;
   if (signal) signal.addEventListener('abort', () => abort.abort(signal.reason), { once: true });
   const init = { method, credentials: 'same-origin', cache: 'no-store', signal: abort.signal, headers: {} };
   if (method !== 'GET') {
     init.headers['X-EFB'] = '1';
-    init.headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body || {});
+    init.headers['Content-Type'] = raw ? 'application/octet-stream' : 'application/json';
+    init.body = raw ? body : JSON.stringify(body || {});
   }
   let response, data = null;
   try {
@@ -57,4 +57,25 @@ export const api = {
   setNote: (uid, body) => post(`/api/notes/${uid}`, body),
   undo: () => post('/api/undo', {}),
   position: (body) => post('/api/position', body),
+  history: (uid) => get(`/api/items/${uid}/history`).then((r) => r.events),
+  math: (tex) => post('/api/math', { tex }).then((r) => r.mathml),
+  job: (id) => get(`/api/jobs/${enc(id)}`).then((r) => r.job),
+  // The bytes go out untouched, so that the server can name the line where an encoding is wrong.
+  importPreview: (file) => post(`/api/import/preview?name=${enc(file.name)}`, file, { raw: true, timeout: 60000 }),
+  importCommit: (token, allowPartial) => post('/api/import/commit', { token, allow_partial: allowPartial }, { timeout: 60000 }),
+  conflicts: (ch) => get(`/api/chapters/${enc(ch)}/conflicts`).then((r) => r.conflicts),
+  resolveConflict: (id, useIncoming) => post(`/api/conflicts/${id}`, { use_incoming: useIncoming }),
+  output: (ch) => get(`/api/chapters/${enc(ch)}/output`),
+  exports: (ch) => get(`/api/exports?ch=${enc(ch)}`).then((r) => r.exports),
+  startExport: (body) => post('/api/exports', body).then((r) => r.job),
+  reveal: (id) => post(`/api/exports/${id}/reveal`),
+  fileUrl: (id) => `/api/exports/${id}/file`,
+  thumbUrl: (id, n) => `/api/exports/${id}/thumb/${n}`,
+  backup: () => post('/api/backup', {}, { timeout: 60000 }),
+  backups: () => get('/api/backups'),
+  restoreCheck: (name) => post('/api/restore/check', { name }, { timeout: 60000 }),
+  restore: (name) => post('/api/restore', { name }, { timeout: 120000 }),
+  settings: (body) => post('/api/settings', body),
+  diagnostics: () => get('/api/diagnostics', { timeout: 30000 }),
+  shutdown: () => post('/api/shutdown'),
 };

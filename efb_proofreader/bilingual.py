@@ -389,7 +389,7 @@ def _caption_en(text: str) -> str | None:
     m = re.match(r"^(\D{3,12}?)\s*[-.,'!]*\s*(?=[\dIl!A-Z]{1,3}\s?[-–—.·'!]+\s?[\dIlO!'])", text)
     word = re.sub(r"[^a-z]", "", (m.group(1) if m else text[:7]).lower())
     for full, kind in (("figure", "f"), ("fig", "f"), ("table", "t")):
-        if word == full or m and len(word) >= 4 and difflib.SequenceMatcher(None, word, full).ratio() >= 0.72:
+        if word == full or m and len(word) >= 4 and difflib.SequenceMatcher(None, word, full).ratio() >= 0.66:
             return kind
     return None
 
@@ -784,7 +784,7 @@ def _pair_all(en, ja, te, tj, ratio: float, lead: int) -> list[tuple[list[int], 
             v = best[i][j]
             if v == inf:
                 continue
-            for di, dj, pen in ((1, 1, 0.0), (1, 0, 2.5), (0, 1, 2.5), (1, 2, 1.2), (2, 1, 1.2)):
+            for di, dj, pen in ((1, 1, 0.0), (1, 0, 2.5), (0, 1, 2.5), (1, 2, 1.8), (2, 1, 1.8)):
                 a, b = i + di, j + dj
                 if a > m or b > n:
                     continue
@@ -1145,7 +1145,8 @@ def _draft_route(jas: list[_JaPara], ens: list[EnPara], units: list[_Unit]) -> d
 
 
 def _token_route(jas: list[_JaPara], ens: list[EnPara]) -> dict[int, tuple[list[int], float]]:
-    """{japanese paragraph: (english paragraphs, strength)} from language-independent signs."""
+    """{japanese paragraph: (english paragraphs, strength)} from language-independent signs. A strength of 9
+    or more on a heading, caption or equation means that its own number was found on the other side."""
     out: dict[int, tuple[list[int], float]] = {}
     ja_run = [i for i, p in enumerate(jas) if p.role in ("body", "heading")]
     en_run = [i for i, p in enumerate(ens) if p.role in ("body", "heading")]
@@ -1225,6 +1226,25 @@ def _pair_captions(ja: list[str], en: list[str | None]) -> list[tuple[int, int, 
     return [x for k, x in enumerate(out) if x[2] or (k == 0 or k - 1 in good) and (k == len(out) - 1 or k + 1 in good) and (k - 1 in good or k + 1 in good)]
 
 
+def _agreement(jas: list[_JaPara], ens: list[EnPara], toks: dict[int, tuple[list[int], float]], half: int = 4) -> dict[int, float]:
+    """Around every linked paragraph: which share of the signs known to both chapters sits where the token route
+    says. About 0.9 where the alignment holds, about 0.1 where it only follows paragraph lengths."""
+    order = [a for a in sorted(toks) if jas[a].role in ("body", "heading")]
+    te = [tokens(p.text, "en") for p in ens]
+    df = Counter(t for s in te for t in s)
+    got, all_ = [], []
+    for a in order:
+        known = {t for t in tokens(jas[a].text, "ja") if t in df}
+        there = set().union(*(te[i] for i in toks[a][0]))
+        got.append(sum(_STRONG[t[0]] / df[t] ** 0.5 for t in known & there))
+        all_.append(sum(_STRONG[t[0]] / df[t] ** 0.5 for t in known))
+    out = {}
+    for i, a in enumerate(order):
+        lo, hi = max(0, i - half), i + half + 1
+        out[a] = (sum(got[lo:hi]) + 0.1) / (sum(all_[lo:hi]) + 0.4)
+    return out
+
+
 def _reference_route(jas: list[_JaPara], ens: list[EnPara]) -> dict[int, tuple[int, float, float]]:
     """Reference lists stay in the original language: compare them directly."""
     a = [i for i, p in enumerate(jas) if p.role == "reference"]
@@ -1255,6 +1275,7 @@ def align_chapter_full(english_path, en_range: tuple[int, int], clean_sheets: Se
     if units and len(running) >= 30 and sum(k in draft for k in running) < 0.3 * len(running):
         draft, warning = {}, "draft_mismatch"  # a draft of another chapter or version
     toks = _token_route(jas, ens) if "tokens" in routes else {}
+    around = _agreement(jas, ens, toks)
     refs = _reference_route(jas, ens)
 
     share = _shares(jas, toks)
@@ -1275,18 +1296,21 @@ def align_chapter_full(english_path, en_range: tuple[int, int], clean_sheets: Se
             i, sim, second = refs[a]
             score = _logistic(12 * (sim - 0.35) + 4 * min(0.5, sim - second) - 0.5)
             targets = [_Target(i, _part_at(ens[i], r, len(p.rows)), sim, "text", {"score": score}) for r in range(len(p.rows))]
-        elif tok and (not any(targets) or p.role == "heading" and tok[1] >= 9.0):
+        elif tok and (not any(targets) and not (p.role == "body" and all(claims[j] - {a} for j in tok[0])) or p.role == "heading" and tok[1] >= 9.0):
+            # (a paragraph the draft does not know may have no original; it must not share somebody else's)
             k = tok[0]
             lo, hi = share.get(a, (0.0, 1.0))
             for r in range(len(p.rows)):
                 i, s = _proportional([ens[j] for j in k], lo + (hi - lo) * (r + 0.5) / len(p.rows))
-                targets[r] = _Target(k[i], s, 0.0, "number" if p.role in ("caption", "equation") or p.role == "heading" and tok[1] >= 9.0 else "tokens", {"strength": tok[1], "wide": len(k), "of": tuple(k)})
+                targets[r] = _Target(k[i], s, 0.0, "number" if p.role in ("caption", "equation") or p.role == "heading" and tok[1] >= 9.0 else "tokens", {"strength": tok[1], "wide": len(k), "of": tuple(k), "around": around.get(a, 0.0)})
         _smooth(targets)
         for rows, t in _runs(p.rows, targets):
             if t is None:
                 gaps.append(Gap(_jp(rows), "unmatched"))
                 continue
-            if tok and t.method == "draft" and t.para not in tok[0]:
+            if tok and t.method == "draft" and around.get(a, 1.0) < 0.5:
+                pass  # the signs do not hold here, so they neither confirm nor contradict
+            elif tok and t.method == "draft" and t.para not in tok[0]:
                 if any(x is not None and x.para in tok[0] for x in targets):
                     t.evidence["conflict"] = 0  # the rest of the paragraph agrees
                 else:  # 2: nobody else claims the place the signs point to
@@ -1334,8 +1358,8 @@ def _score(t: _Target, tok) -> tuple[float, str, str]:
     if t.method == "number":
         return 0.95 if e["strength"] >= 9.0 else 0.8, "number", "low_score"
     if t.method == "tokens":
-        s = 0.86 + 0.05 * min(2.0, max(0.0, e["strength"]))
-        return (s if e["wide"] < 3 else 0.7), "tokens", "low_score"
+        s = _logistic(-5.0 + 11.0 * min(0.75, e["around"]) + 0.5 * min(2.0, max(0.0, e["strength"])))
+        return (s if e["wide"] < 3 else 0.8 * s), "tokens", "low_score"
     x = -8.6 + 9.8 * min(0.5, e["ja"]) + 8.0 * min(0.8, e["en"])
     conflict = e.get("conflict", 0)
     # A real draft has far fewer swapped pairs than the disturbed ones, so a contradiction about a place that

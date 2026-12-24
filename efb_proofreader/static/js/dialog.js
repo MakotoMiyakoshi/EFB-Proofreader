@@ -14,7 +14,8 @@ export function toast(message, tone = 'info') {
 
 /** Modal dialog. actions: [{label, value, primary, danger}]. Resolves to the chosen value, or null on Esc. */
 export function dialog({ title, body, actions, wide }) {
-  return new Promise((resolve) => {
+  let close = () => {};
+  const answer = new Promise((resolve) => {
     const before = document.activeElement;
     const el = h('dialog', { class: wide ? 'dlg dlg-wide' : 'dlg', 'aria-labelledby': 'dlg-title' });
     let value = null;
@@ -25,8 +26,11 @@ export function dialog({ title, body, actions, wide }) {
     el.addEventListener('close', () => { el.remove(); before?.focus?.({ preventScroll: true }); resolve(value); });
     document.body.append(el);
     el.showModal();
+    close = () => { if (el.open) el.close(); };
     $('dlg-title').focus();
   });
+  answer.close = () => close();
+  return answer;
 }
 
 const KEYS = [

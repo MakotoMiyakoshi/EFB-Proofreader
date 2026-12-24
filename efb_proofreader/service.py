@@ -71,8 +71,9 @@ class Log:
 
 def error_place(e: BaseException) -> str:
     """Type and code position of an error, without its message (which may quote the proof)."""
-    tb = traceback.extract_tb(e.__traceback__)
-    return f"{type(e).__name__} @ " + " < ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(tb[-4:]))
+    remote = re.findall(r'File "([^"]+)", line (\d+)', getattr(e.__cause__, "tb", None) or "")  # raised in a worker process
+    places = remote or [(f.filename, f.lineno) for f in traceback.extract_tb(e.__traceback__)]
+    return f"{type(e).__name__} @ " + " < ".join(f"{Path(name).name}:{line}" for name, line in reversed(places[-4:]))
 
 
 class Service:

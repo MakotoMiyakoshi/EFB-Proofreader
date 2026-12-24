@@ -32,10 +32,11 @@ export function leafBoxes(sheets, notes) {
     const rects = sheets.flatMap((sh) => (sh.leaves || []).filter((l) => l.side === side && l.rect && l.rect[2] - l.rect[0] > 100).map((l) => l.rect));
     if (rects.length) page[side] = [0, 1, 2, 3].map((i) => quantile(rects.map((r) => r[i]), 0.5));
   }
+  const marks = (notes || []).filter((n) => n.rect && (!n.kind || n.kind === 'remark') && (n.confidence ?? 1) >= 0.6);
   const bySheet = new Map();
-  for (const n of notes || []) if (n.rect) bySheet.set(n.sheet, [...(bySheet.get(n.sheet) || []), n]);
+  for (const n of marks) if (n.rect) bySheet.set(n.sheet, [...(bySheet.get(n.sheet) || []), n]);
   const extra = { outer: [], top: [], bottom: [] };
-  for (const n of notes || []) {
+  for (const n of marks) {
     const b = page[n.side];
     if (!b || !n.rect) continue;
     extra.outer.push(n.side === 'right' ? n.rect[2] - b[2] : b[0] - n.rect[0]);

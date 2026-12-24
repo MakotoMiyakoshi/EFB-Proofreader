@@ -39,6 +39,7 @@ Row (dict). Keys marked * are never read by build_submission.
 
 Meta (dict), all optional.
     workspace   "production" | "test" | "demo"; anything but "production" is marked 「試験出力・返送不可」
+    mark        str, optional: other wording for that marker
     book        str, title of the book
     proof       str, for example "再校"
     chapter, chapter_title   see `chapter` above
@@ -779,7 +780,7 @@ class _Renderer:
         if row.get("line_no") is not None:
             lines.append(f"{row['line_no']} 行目")
         landmark = self.text(row, "landmark")
-        if landmark:
+        if landmark and landmark != (row.get("equation") or {}).get("number"):  # the number is shown beside it
             lines.append(f"目印：{landmark}")
         return [_p("TableText", *_runs(line)) for line in lines]
 
@@ -799,8 +800,13 @@ class _Renderer:
                     [_p("TableText", *_runs(corrected))] if corrected else [])
         if kind == "index":
             return [_p("TableText", *self.context(row, _runs(current)))], [_p("TableText", *_runs(corrected))]
+        if kind == "equation":
+            if corrected == self.text(row, "equation.instruction", (row.get("equation") or {}).get("instruction") or ""):
+                corrected = ""  # the same sentence is printed as the instruction
+            if not (current and corrected):  # nothing to insert or delete: the finished formula follows below
+                return ([_p("TableText", *self.context(row, _runs(current)))] if current else [], [_p("TableText", *_runs(corrected))] if corrected else [])
         if not (current or corrected):
-            around = [] if kind == "equation" else self.context(row, [])
+            around = self.context(row, [])
             return ([_p("TableText", *around)] if around else []), []
         if not current:
             old = [(True, "")]
@@ -848,7 +854,7 @@ class _Renderer:
             return []
         if key == "symbol" and "$" not in text and re.search(r"[\\_^{]", text):
             text = f"${text}$"
-        if key == "number" and not re.match(r"[(（]", text):
+        if key == "number" and re.fullmatch(r"[0-9A-Za-z.\-‐–−]+", text):
             text = f"({text})"
         content, has_math = self.mixed(row, f"equation.{key}", text)
         return [_p("Formula" if has_math else "TableText", *_runs(label, "Direction"), *content)]
@@ -936,7 +942,7 @@ def build_submission(rows: Iterable[dict], meta: dict, out_path: str | os.PathLi
             report.excluded.append({"id": row["id"], "reason": reason})
         else:
             chosen.append(public_view(row))
-    mark = "" if is_production(meta) else TEST_MARK
+    mark = "" if is_production(meta) else meta.get("mark") or TEST_MARK
     document = _Document(meta, paper, False, _title(meta, "訂正一覧"), mark)
     render = _Renderer(document, report, public=True)
     answers = [r for r in chosen if r["kind"] in ("query", "reply")]
@@ -1035,7 +1041,7 @@ def build_internal(rows: Iterable[dict], meta: dict, out_path: str | os.PathLike
     """Comparison table for the translator: every row, whatever its decision, in page order."""
     report = ExportReport(str(out_path))
     ordered = page_order(check_rows(rows), meta)
-    mark = INTERNAL_MARK if is_production(meta) else f"{TEST_MARK}　{INTERNAL_MARK}"
+    mark = INTERNAL_MARK if is_production(meta) else f"{meta.get('mark') or TEST_MARK}　{INTERNAL_MARK}"
     document = _Document(meta, paper, True, _title(meta, "内部照合表"), mark)
     render = _Renderer(document, report, public=False)
     counts = [f"{label} {n}" for key, label in DECISION_LABELS.items() if (n := sum(r["decision"] == key for r in ordered))]

@@ -9,7 +9,7 @@ import { decide, undo, verifyPosition, placeHere, create, openNext, markShown } 
 import { saver, onSave, retry, dropFailed, setSavedAt } from './saver.js';
 import { toast, dialog, showKeys } from './dialog.js';
 import { clock } from './labels.js';
-import { renderHome } from './home.js';
+import { renderHome, initDrop } from './home.js';
 import { initNotes, noteKey } from './notes.js';
 import { renderOutput } from './output.js';
 
@@ -98,7 +98,7 @@ export function setMode(mode, { uid, still } = {}) {
   document.body.dataset.mode = mode;
   $('work').hidden = !isBench(mode); $('page').hidden = isBench(mode);
   renderTop();
-  if (mode === 'home') refreshState().then(() => { if (S.mode === 'home') renderHome(openChapter, refreshState); });
+  if (mode === 'home') refreshState().then(() => { if (S.mode === 'home') renderHome({ open: openChapter, reload: reloadAll }); });
   else if (mode === 'output') renderOutput((m, id) => setMode(m, { uid: id }));
   else {
     emit('mode');
@@ -142,6 +142,17 @@ async function openChapter(ch, mode) {
     const info = chapterInfo(); if (info) setSavedAt(info.last_saved);
   }
   setMode(mode || 'proof');
+}
+/** After an import or a restore: read everything again, and forget what belonged to the old record. */
+async function reloadAll() {
+  await refreshState();
+  if (S.ch) {
+    try { await loadChapter(S.ch); rebuildBoxes(); } catch (e) { S.chapter = null; S.ch = null; toast(e.message, 'error'); }
+    if (!itemBy(S.uid)) S.uid = null;
+    if (!noteBy(S.noteUid)) S.noteUid = null;
+    const info = chapterInfo(); if (info) setSavedAt(info.last_saved);
+  }
+  if (S.mode === 'home') renderHome();
 }
 async function refreshState() { try { S.state = await api.state(); } catch (e) { toast(e.message, 'error'); } renderTop(); }
 
@@ -225,6 +236,7 @@ async function start() {
   initPanel({ accept: () => decide('accept'), reject: () => decide('reject'), hold: () => decide('hold'), edit: focusEditor, verify: verifyPosition, prev: () => step(-1), next: () => step(1), nextOpen: () => openNext(S.uid), undo, create, cancelForm: () => { closeForm(); onSelect(W.jp.selection); } });
   initNotes({ prev: () => step(-1), next: () => step(1), nextOpen: () => openNext(S.noteUid), undo });
   initSplitters();
+  initDrop();
   window.addEventListener('keydown', onKey);
   window.addEventListener('keyup', (e) => { if (e.key === ' ') { W.jp.space = false; W.jp.viewport.dataset.cursor = ''; } });
   window.addEventListener('blur', () => { W.jp.space = false; });

@@ -107,7 +107,7 @@ def _value(row: dict, key: str, meta: dict) -> Any:
 def build_xlsx(rows: Iterable[dict], meta: dict, out_path: str | os.PathLike) -> ExcelReport:
     report = ExcelReport(str(out_path))
     ordered = page_order(check_rows(rows), meta)
-    mark = "" if is_production(meta) else TEST_MARK
+    mark = "" if is_production(meta) else meta.get("mark") or TEST_MARK
     line = Side(style="thin", color="C4C9D1")
     head_style = {"font": Font(name="Yu Gothic", size=11, bold=True), "fill": PatternFill("solid", fgColor="E7E9ED"),
                   "alignment": Alignment(vertical="center", wrap_text=True), "border": Border(bottom=line, right=line)}

@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import unicodedata
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,19 @@ MIN_FREE = 500_000_000
 def _short(item_id: str) -> str:
     head, _, tail = item_id.partition("-")
     return tail if tail and head.startswith("ch") else item_id
+
+
+def _names(items: list[dict]) -> dict[str, str]:
+    """The one name every output uses for an item: without the chapter where that stays unique."""
+    n = Counter(_short(i["id"]) for i in items)
+    return {i["id"]: _short(i["id"]) if n[_short(i["id"])] == 1 else i["id"] for i in items}
+
+
+def _landmark(a: dict) -> str:
+    """Where to look when a place was framed by hand and has no text of its own."""
+    if not a.get("rect"):
+        return ""
+    return f"紙面の上端から約{a['rect'][1] * 25.4 / 72:.0f} mm、左端から約{a['rect'][0] * 25.4 / 72:.0f} mm"
 
 
 def _plain(text: str) -> str:
@@ -64,15 +78,15 @@ class Outputs:
     # ---- the request for each writer --------------------------------------------------------
 
     @staticmethod
-    def _op(i: dict) -> dict:
+    def _op(i: dict, name: str) -> dict:
         a, f, kind = i["anchors"]["marked"], i["decision"]["final"], i["kind"]
-        op: dict[str, Any] = {"id": i["id"], "label": _short(i["id"]), "op": kind, "sheet": a["sheet"], "quads": a["quads"], "rect": a["rect"]}
+        op: dict[str, Any] = {"id": name, "label": name, "op": kind, "sheet": a["sheet"], "quads": a["quads"], "rect": a["rect"]}
         if kind in ("replace", "insert"):
             op["new_text"] = _plain(f["target"])
         if kind == "insert":
             op["caret"] = a["caret"]
         if kind == "equation":
-            op["popup"] = f"別紙 {_short(i['id'])}：{_plain(f['target'])}"
+            op["popup"] = f"別紙 {name}：{_plain(f['target'])}"
         if kind == "query":
             op["popup"] = _plain(f["target"])
         if kind == "index":
@@ -83,7 +97,7 @@ class Outputs:
     def _reply_op(self, n: dict) -> dict:
         return {"id": f"R{n['uid']:03d}", "label": f"R{n['uid']:03d}", "op": "reply", "sheet": n["sheet"], "quads": [], "rect": n["rect"], "popup": _plain(n["reply"])}
 
-    def _rows(self, items: list[dict], notes: list[dict], crops: dict[int, str]) -> list[dict]:
+    def _rows(self, items: list[dict], notes: list[dict], crops: dict[int, str], names: dict[str, str]) -> list[dict]:
         rows = []
         for i in items:
             a = i["anchors"].get("marked") or i["anchors"].get("clean") or {}
@@ -91,15 +105,15 @@ class Outputs:
             term = f.get("term") or {}
             text = f.get("target", "")
             rows.append({
-                "id": i["id"], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet") or i["sheet"], "side": a.get("side") or i["side"], "printed": a.get("printed") or i["printed"],
-                "line_no": a.get("line_no"), "landmark": i["locator"] or "", "english": i["english"], "current": "" if kind == "insert" else i["quote"],
+                "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet") or i["sheet"], "side": a.get("side") or i["side"], "printed": a.get("printed") or i["printed"],
+                "line_no": a.get("line_no"), "landmark": i["locator"] or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"],
                 "corrected": term.get("head", "") if kind == "index" else ("" if kind in ("query", "delete") else text),
                 "before": (i["before"] + i["quote"] if i["edge"] == "after" else i["before"]) if kind == "insert" else i["before"],
                 "after": (i["quote"] + i["after"] if i["edge"] == "before" else i["after"]) if kind == "insert" else i["after"],
                 "reason": i["reason"], "priority": i["priority"], "decision": i["decision"]["status"], "reply": text if kind == "query" else "",
                 "where": "pdf" if route == "pdf" or (kind == "index" and route == "both") else "word_only" if route == "word" else "pdf+word",
                 "equation": {"number": i["locator"] or "", "range": "", "symbol": "", "tex": f.get("tex", ""), "instruction": text, "image_path": crops.get(i["uid"])} if kind == "equation" else None,
-                "internal": {"位置": i["position"], "由来": i["source"], **({"読み": term.get("reading", ""), "英語": term.get("en", "")} if kind == "index" else {})}})
+                "internal": {"全体での番号": i["id"], "位置": i["position"], "由来": i["source"], **({"読み": term.get("reading", ""), "英語": term.get("en", "")} if kind == "index" else {})}})
         for n in notes:
             rows.append({"id": f"R{n['uid']:03d}", "kind": "reply", "chapter": n["chapter"], "sheet": n["sheet"], "side": n["side"], "printed": n["printed"], "line_no": None,
                          "landmark": n["near_text"] or "", "english": "", "current": n["transcription"], "corrected": "", "before": "", "after": "", "reason": "", "priority": "",
@@ -128,6 +142,7 @@ class Outputs:
         items = store.items(ch)  # one consistent reading; later changes belong to the next export
         survey = self.survey(ch)
         chosen = [i for i in items if i["exportable"]]
+        names = _names(items)
         replies = [n for n in store.notes(ch) if n["status"] == "replied"]
         src = store.sources(ch)
         real = ws.kind == "production" and purpose == "candidate"
@@ -145,7 +160,7 @@ class Outputs:
                 job.step(f"{label.split('_')[0]}を作っています")
                 try:
                     if k == "pdf":
-                        ops = [self._op(i) for i in chosen if i["decision"]["route"] != "word"] + [self._reply_op(n) for n in replies]
+                        ops = [self._op(i, names[i["id"]]) for i in chosen if i["decision"]["route"] != "word"] + [self._reply_op(n) for n in replies]
                         checks = self._pdf(job, src["marked"], part, ops, style, stamp)
                         members = [{"uid": i["uid"], "id": i["id"], "revision": i["decision"]["revision"], "kind": i["kind"], "sheet": i["anchors"]["marked"]["sheet"], "rect": i["anchors"]["marked"]["rect"]}
                                    for i in chosen if i["decision"]["route"] != "word"] + [{"note": n["uid"], "id": f"R{n['uid']:03d}", "revision": n["revision"], "kind": "reply", "sheet": n["sheet"], "rect": n["rect"]} for n in replies]
@@ -153,9 +168,9 @@ class Outputs:
                     else:
                         rows_items = items if k != "submission" else [i for i in chosen]
                         crops = self._crops(src.get("marked"), rows_items, tmp)
-                        rows = self._rows(rows_items, replies if k == "submission" else store.notes(ch) if k == "excel" else replies, crops)
+                        rows = self._rows(rows_items, replies if k == "submission" else store.notes(ch) if k == "excel" else replies, crops, names)
                         meta = {"workspace": ws.kind if real or ws.kind != "production" else "test", "chapter": ch, "chapter_title": next(c["title"] for c in store.chapters() if c["ch"] == ch),
-                                "proof": "再校", "pdf_name": pdf_name, "author": style["author"], "created": now(), "book": str(store.settings().get("book", ""))}
+                                "proof": "再校", "pdf_name": pdf_name, "author": style["author"], "created": now(), "mark": stamp or "", "book": str(store.settings().get("book", ""))}
                         checks = w.run("build_word", k, rows, meta, str(part), str(store.settings().get("paper", ws.paper)), timeout=300)
                         members = [{"id": r["id"], "kind": r["kind"]} for r in rows]
                     digest = w.run("sha256", str(part))
