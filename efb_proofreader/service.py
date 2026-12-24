@@ -16,6 +16,7 @@ from collections import OrderedDict
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
 from typing import Any, Callable
 
 from . import __version__, backup, importer
@@ -299,7 +300,7 @@ class Service:
         return failed
 
     def _marked_leaves(self, marked: str, clean: str) -> None:
-        """Pages of the scan come from the clean sheet laid over it; a scan without partner is split in the middle."""
+        """Pages of the scan come from the clean sheet laid over it; a scan without partner is one page or two, as its print shows."""
         from .registration import Registration
         by_sheet: dict[int, list[dict]] = {}
         for lf in self.store.leaves(clean):
@@ -307,16 +308,34 @@ class Service:
         rows = []
         sizes = self.store.document(marked)["facts"]["sheets"]
         maps = self.store.sheet_maps(marked, clean)
+        alone: list[tuple[int, float, float]] = []
         for ms, (w, h, *_rest) in enumerate(sizes, 1):
             cs = (maps.get(ms) or {}).get("clean_sheet")
             p = self.reg_path(marked, clean, ms, cs) if cs else None
             reg = Registration.from_json(json.loads(p.read_text(encoding="utf-8"))) if p and p.exists() else None
             if reg is not None and reg.ok:
                 rows += [{**lf, "sheet": ms, "rect": [round(v, 2) for v in reg.map_rect(lf["rect"])], "printed_source": "clean"} for lf in by_sheet.get(cs, [])]
+            elif not cs and w > h and self._kind(marked) == "scan":
+                alone.append((ms, w, h))
             else:
                 known = {lf["side"]: lf for lf in by_sheet.get(cs, [])} if cs else {}
                 sides = [("left", [0, 0, w / 2, h]), ("right", [w / 2, 0, w, h])] if w > h else [("single", [0, 0, w, h])]
                 rows += [{"sheet": ms, "side": s, "rect": r, "printed": (known.get(s) or {}).get("printed"), "printed_source": "clean" if s in known else None, "blank": False} for s, r in sides]
+        spans: dict[int, list[float] | None] = {}
+        if alone:
+            path = self.copy_of(marked)
+            self.workers.batch.map("middle_page", [(path, ms) for ms, _, _ in alone], lambda a, r, err: spans.__setitem__(a[1], None if err else r), self._closing)
+        usual = [lf["rect"] for lf in rows if lf["side"] != "single" and not lf["blank"]]
+        for ms, w, h in alone:
+            span = spans.get(ms)
+            if span:
+                mid = (span[0] + span[1]) / 2
+                half = max(median(r[2] - r[0] for r in usual) / 2 if usual else 0, (span[1] - span[0]) / 2 + 20)
+                y0, y1 = (median(r[1] for r in usual), median(r[3] for r in usual)) if usual else (0, h)
+                sides = [("single", [round(max(0, mid - half), 2), round(y0, 2), round(min(w, mid + half), 2), round(y1, 2)])]
+            else:
+                sides = [("left", [0, 0, w / 2, h]), ("right", [w / 2, 0, w, h])]
+            rows += [{"sheet": ms, "side": s, "rect": r, "printed": None, "printed_source": None, "blank": False} for s, r in sides]
         self.store.put_leaves(marked, rows)
 
     def _marks(self, job: Job, ch: str, marked: str, clean: str | None, force: bool) -> int:
@@ -328,7 +347,7 @@ class Service:
             return 0
         maps = self.store.sheet_maps(marked, clean) if clean else {}
         folder = self._cache("marks", f"{marked[:16]}_{(clean or 'none')[:16]}")
-        marker = folder / "stored"
+        marker = folder / "stored2"  # the number changes when marks have to be read again
         calls = []
         for ms in range(1, n + 1):
             cs = (maps.get(ms) or {}).get("clean_sheet")

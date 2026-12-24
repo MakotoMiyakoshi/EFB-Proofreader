@@ -184,3 +184,18 @@ def test_read_annotations(tmp_path):
     assert s.colour and np.allclose(s.quads[0][:2], [20, 30], atol=1)
     assert got["Caret"].group == s.xref
     assert (got["Text"].relation, got["Text"].state, got["Text"].state_model, got["Text"].group) == ("reply", "Accepted", "Review", None)
+
+
+def test_one_page_in_the_middle_is_not_two(tmp_path):
+    def scan(name, columns):
+        img = np.full((1520, 2150, 3), 255, np.uint8)
+        for x in columns:
+            for y in range(320, 1200, 34):
+                for k in range(26):
+                    cv2.rectangle(img, (x + k * 26, y), (x + k * 26 + 17, y + 18), (20, 20, 20), 2)
+        cv2.rectangle(img, (1850, 860), (2040, 1180), (20, 20, 20), 2)  # the printer's label
+        return image_pdf(tmp_path / name, [img])
+    one = scan("one.pdf", [735])
+    a, wide = ink.middle_page(one, 1), pymupdf.open(one)[0].rect.width
+    assert a and 0.32 < a[0] / wide < 0.36 and 0.63 < a[1] / wide < 0.67
+    assert ink.middle_page(scan("two.pdf", [300, 1190]), 1) is None

@@ -203,6 +203,12 @@ def marks(marked: str, marked_sheet: int, clean: str | None, clean_sheet: int | 
     return rows
 
 
+def middle_page(path: str, sheet: int) -> list[float] | None:
+    from . import ink
+    span = ink.middle_page(path, sheet)
+    return list(span) if span else None
+
+
 def annotations(path: str) -> list[dict]:
     """Annotations already in the marked file, read-only."""
     from . import ink

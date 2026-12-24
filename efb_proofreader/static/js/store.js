@@ -51,8 +51,9 @@ const compare = (a, b) => { for (let i = 0; i < a.length; i += 1) if (a[i] !== b
 export function setItems(items) {
   S.items = items.map((i) => [sortKey(i), i]).sort((a, b) => compare(a[0], b[0]) || String(a[1].id).localeCompare(String(b[1].id))).map((p) => p[1]);
 }
+const doubtful = (n) => ((n.confidence ?? 1) < 0.2 ? 1 : 0); // specks on a sheet without clean print: after the real remarks
 export function setNotes(notes) {
-  S.notes = [...notes].sort((a, b) => compare([a.sheet, SIDE_RANK[a.side] ?? 2, a.rect ? a.rect[1] : 0], [b.sheet, SIDE_RANK[b.side] ?? 2, b.rect ? b.rect[1] : 0]));
+  S.notes = [...notes].sort((a, b) => compare([a.sheet, doubtful(a), SIDE_RANK[a.side] ?? 2, a.rect ? a.rect[1] : 0], [b.sheet, doubtful(b), SIDE_RANK[b.side] ?? 2, b.rect ? b.rect[1] : 0]));
 }
 export function putItem(item) {
   const at = S.items.findIndex((i) => i.uid === item.uid);

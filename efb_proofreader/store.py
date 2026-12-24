@@ -352,7 +352,14 @@ class Store:
 
     def put_leaves(self, sha: str, rows: Iterable[dict]) -> None:
         """Automatic result; values the user corrected by hand are kept."""
+        rows = list(rows)
+        sides: dict[int, set[str]] = {}
+        for r in rows:
+            sides.setdefault(r["sheet"], set()).add(r["side"])
         with self.tx() as c:
+            for r in c.execute("SELECT sheet, side FROM leaves WHERE sha256=? AND printed_source IS NOT 'manual'", (sha,)).fetchall():
+                if r["sheet"] in sides and r["side"] not in sides[r["sheet"]]:
+                    c.execute("DELETE FROM leaves WHERE sha256=? AND sheet=? AND side=?", (sha, r["sheet"], r["side"]))
             for r in rows:
                 c.execute(
                     "INSERT INTO leaves(sha256, sheet, side, printed, printed_source, rect, blank, in_scope) VALUES(?,?,?,?,?,?,?,?) "

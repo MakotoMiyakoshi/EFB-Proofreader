@@ -730,6 +730,48 @@ def detect_marks(marked_path, sheet: int, clean_path=None, clean_sheet: int | No
     return _detect(raster, sheet, reg, expected, chars)
 
 
+def middle_page(path, sheet: int) -> tuple[float, float] | None:
+    """Left and right edge (pt) of the print when one page stands in the middle of a wide scan; None for two pages.
+
+    Two pages leave the fold free of print; a single page has text running across it.
+    """
+    raster = load_raster(path, sheet)
+    if raster.width <= raster.height:
+        return None
+    s = raster.px_per_pt
+    h, w = raster.rgb.shape[:2]
+    dark = (raster.gray() < 120).astype(np.uint8)
+    if not raster.bilevel:
+        red, other, _ = _coloured(raster)
+        dark &= (red | other) == 0
+    top = int(0.14 * h)
+    body = dark[top: int(0.86 * h)]
+    n, lab, st, _ = cv2.connectedComponentsWithStats(body, connectivity=8)
+    size = np.maximum(st[:, 2], st[:, 3]) / s
+    glyph = (size >= 1.5) & (size <= 30)
+    glyph[0] = False
+    body = glyph[lab]
+    step = max(1, round(4 * s))
+    rows = [body[y: y + step] for y in range(0, body.shape[0], step)]
+    reach = round(10 * s)
+    written = [r for r in rows if r.any()]
+    across = sum(bool(r[:, w // 2 - reach: w // 2 + reach].any()) for r in rows)
+    if len(written) < 10 or across < 0.35 * len(written):
+        return None
+    cols = np.nonzero(body.sum(0) >= 0.02 * body.shape[0])[0]
+    x0 = x1 = w // 2
+    for x in cols[cols >= w // 2]:
+        if x - x1 > 24 * s:
+            break
+        x1 = int(x)
+    for x in cols[cols < w // 2][::-1]:
+        if x0 - x > 24 * s:
+            break
+        x0 = int(x)
+    a = _affine(raster.to_canon, np.array([[x0, top], [x1, top]], np.float64))
+    return round(float(a[0, 0]), 2), round(float(a[1, 0]), 2)
+
+
 def _detect(raster: Raster, sheet: int, reg: Registration | None, expected: np.ndarray | None, chars: list[tuple[str, Rect]]) -> list[Mark]:
     s = raster.px_per_pt
     h, w = raster.rgb.shape[:2]
