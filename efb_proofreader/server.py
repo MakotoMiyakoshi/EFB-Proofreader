@@ -13,8 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
-from starlette.routing import Mount, Route
-from starlette.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from . import backup, diagnostics, security
 from .outputs import Outputs
@@ -23,6 +22,11 @@ from .service import Service, error_place
 from .store import StoreError
 
 STATIC = Path(__file__).resolve().parent / "static"
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png"}
+
+
+def _page_files() -> dict[str, tuple[bytes, str]]:
+    return {p.relative_to(STATIC).as_posix(): (p.read_bytes(), TYPES[p.suffix]) for p in STATIC.rglob("*") if p.is_file() and p.suffix in TYPES}
 
 
 class Body(BaseModel):
@@ -149,9 +153,14 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
 
     call = run_in_threadpool
 
-    async def index(request: Request) -> Response:
-        p = STATIC / "index.html"
-        return HTMLResponse(p.read_text(encoding="utf-8")) if p.exists() else HTMLResponse("<!DOCTYPE html><title>EFB Proofreader</title>", status_code=503)
+    # Kept from the start of the program, so that page and server always belong to the same version. EFB_DEV=1 reads them anew.
+    kept = None if os.environ.get("EFB_DEV") == "1" else _page_files()
+
+    async def page_file(request: Request) -> Response:
+        found = (_page_files() if kept is None else kept).get(request.path_params.get("path", "index.html"))
+        if not found:
+            raise HTTPException(404)
+        return Response(found[0], headers={"Content-Type": found[1]})
 
     async def launch(request: Request) -> Response:
         if not security.launch_ok(secret, request.query_params.get("code", "")):
@@ -342,7 +351,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         return {"ok": True}
 
     routes = [
-        Route("/", index), Route("/launch", launch), Route("/healthz", healthz),
+        Route("/", page_file), Route("/launch", launch), Route("/healthz", healthz),
         Route("/api/state", api(state)), Route("/api/chapters/{ch}", api(chapter)), Route("/api/chapters/{ch}/items", api(items)), Route("/api/chapters/{ch}/notes", api(notes)),
         Route("/api/chapters/{ch}/segments", api(segments)), Route("/api/chapters/{ch}/conflicts", api(conflicts)),
         Route("/api/chapters/{ch}/analyse", api(analyse), methods=["POST"]), Route("/api/chapters/{ch}/sources", api(switch_source), methods=["POST"]),
@@ -360,7 +369,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         Route("/api/backups", api(backups)), Route("/api/backup", api(make_backup), methods=["POST"]), Route("/api/restore/check", api(restore_check), methods=["POST"]),
         Route("/api/restore", api(restore), methods=["POST"]), Route("/api/diagnostics", api(diagnose)),
         Route("/api/sheet-map", api(sheet_map), methods=["POST"]), Route("/api/leaf", api(leaf), methods=["POST"]), Route("/api/shutdown", api(shutdown), methods=["POST"]),
-        Mount("/static", StaticFiles(directory=STATIC)),
+        Route("/static/{path:path}", page_file),
     ]
 
     async def not_found(request: Request, exc: HTTPException) -> Response:

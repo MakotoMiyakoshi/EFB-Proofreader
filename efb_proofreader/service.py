@@ -222,7 +222,9 @@ class Service:
             if clean and marked:
                 failed += self._pairs(job, ch, marked, clean, force)
             if marked:
-                failed += self._marks(job, ch, marked, clean, force)
+                unread = self._marks(job, ch, marked, clean, force)
+                if unread:
+                    self._warn(ch, "marks", f"{unread}面で朱書きを自動で拾えませんでした。その面の朱書きは、紙面を見て拾ってください。")
             if clean and marked:
                 self._check_pairing(ch, marked, clean)
             self._locate(job, ch)
@@ -233,7 +235,7 @@ class Service:
                     self._warn(ch, "segments", "英語原著との対応づけができませんでした。英語は手で頁を送って使えます。")
                     self.log.write("segments_failed", ch=ch, where=error_place(e))
             if failed:
-                self._warn(ch, "partial", f"{failed}面で解析に失敗しました。その面は矩形で指定してください。")
+                self._warn(ch, "partial", f"{failed}面で文字の位置を読み取れませんでした。その面は矩形で指定してください。")
             job.step("")
             return {"failed": failed}
 
