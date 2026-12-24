@@ -45,6 +45,7 @@ class Job:
         self.state, self.done, self.total, self.error, self.result = "running", 0, 0, None, None
         self.started = time.time()
         self.stop = threading.Event()
+        self.tag: Any = None
 
     def step(self, message: str, total: int = 0) -> None:
         self.message, self.done, self.total = message, 0, total
@@ -86,6 +87,7 @@ class Service:
         self.jobs: "OrderedDict[str, Job]" = OrderedDict()
         self._jobs_lock = threading.Lock()
         self._chapter_locks: dict[str, threading.Lock] = {}
+        self.checked: set[str] = set()  # chapters whose files and pairing were checked since the start
         self._previews: "OrderedDict[str, dict]" = OrderedDict()
         self._image_locks: dict[str, threading.Lock] = {}
         self._warnings: dict[str, list[dict]] = {}
@@ -114,13 +116,16 @@ class Service:
 
     # ---- jobs -------------------------------------------------------------------------------
 
-    def start_job(self, kind: str, ch: str | None, work: Callable[[Job], Any], exclusive: bool = True) -> Job:
+    def start_job(self, kind: str, ch: str | None, work: Callable[[Job], Any], exclusive: bool = True, tag: Any = None) -> Job:
         with self._jobs_lock:
             if exclusive:
                 for j in self.jobs.values():
                     if j.state == "running" and j.kind == kind and j.ch == ch:
+                        if j.tag != tag:
+                            raise StoreError("busy", "この章の別の出力を作っているところです。終わってから、もう一度押してください。", None, 409)
                         return j
             job = Job(kind, ch)
+            job.tag = tag
             self.jobs[job.id] = job
             for old in [k for k, j in self.jobs.items() if j.state != "running"][:-20]:
                 del self.jobs[old]
@@ -213,6 +218,7 @@ class Service:
     def _analyse(self, job: Job, ch: str, force: bool) -> dict:
         lock = self._chapter_locks.setdefault(ch, threading.Lock())
         with lock:
+            self.checked.discard(ch)
             src = self.store.sources(ch)
             clean, marked, english = src.get("clean"), src.get("marked"), src.get("english")
             failed = 0
@@ -238,6 +244,7 @@ class Service:
             if failed:
                 self._warn(ch, "partial", f"{failed}面で文字の位置を読み取れませんでした。その面は矩形で指定してください。")
             job.step("")
+            self.checked.add(ch)
             return {"failed": failed}
 
     def _kind(self, sha: str) -> str:
@@ -446,7 +453,7 @@ class Service:
                "edge": edge, "term": body.get("term") if kind == "index" else None, "ext": {"tex": body["tex"]} if body.get("tex") else None}
         payload = self._checked(raw)
         payload["id"] = ""
-        uid = self.store.create_item(payload, place["anchors"], accept=bool(body.get("accept")), session=body.get("session"))
+        uid = self.store.create_item(payload, place["anchors"], accept=bool(body.get("accept")), session=body.get("session"), request=body.get("request"))
         return self.store.item(uid)
 
     @staticmethod
@@ -665,8 +672,8 @@ class Service:
             raise StoreError("busy", "ほかの処理が動いています。終わってから復元してください。", None, 409)
         path = backup.find(self.ws.sub("backups"), name)
         info = backup.check(path, self.ws.kind)
-        self.backup("restore")
         with self.store._lock:
+            self.backup("restore")
             old = self.store
             old.close()
             try:
@@ -675,6 +682,7 @@ class Service:
                 self.store = Store(self.ws.db, self.ws.kind)
         self._previews.clear()
         self._warnings.clear()
+        self.checked.clear()
         self.log.write("restored", items=info["counts"]["items"], events=info["counts"]["events"])
         self.start_job("inputs", None, self._read_inputs)
         return {**info, "set_aside": aside.name}

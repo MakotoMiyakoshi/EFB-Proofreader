@@ -55,7 +55,7 @@ export const api = {
   createItem: (body) => post('/api/items', body),
   setAnchor: (uid, body) => post(`/api/items/${uid}/anchor`, body),
   setNote: (uid, body) => post(`/api/notes/${uid}`, body),
-  undo: () => post('/api/undo', {}),
+  undo: (request) => post('/api/undo', { request }),
   position: (body) => post('/api/position', body),
   history: (uid) => get(`/api/items/${uid}/history`).then((r) => r.events),
   math: (tex) => post('/api/math', { tex }).then((r) => r.mathml),

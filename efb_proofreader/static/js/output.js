@@ -17,7 +17,7 @@ const btn = (text, onclick, cls = 'btn') => h('button', { type: 'button', class:
 async function toSheetOnly(uid) {
   const item = itemBy(uid);
   if (!item) return;
-  const r = await save({ key: `item:${uid}`, label: `${item.id} の出力先`, send: () => api.decide(uid, { action: 'accept', revision: item.decision.revision, route: 'word' }), done: (a) => { putItem(a.item); emit('items'); }, conflict: (e) => { if (e.detail.current) putItem(e.detail.current); toast('別の画面で変更されていました。もう一度確かめてください。', 'warn'); } });
+  const r = await save({ key: `item:${uid}`, label: `${item.id} の出力先`, send: () => api.decide(uid, { action: 'route', revision: item.decision.revision, route: 'word' }), done: (a) => { putItem(a.item); emit('items'); }, conflict: (e) => { if (e.detail.current) putItem(e.detail.current); toast('別の画面で変更されていました。もう一度確かめてください。', 'warn'); } });
   if (r === true) toast(`${item.id} は別紙だけに出します。`); else if (r !== 'conflict') toast('変更できませんでした。', 'error');
   renderOutput(openAt);
 }
@@ -86,5 +86,6 @@ export async function renderOutput(open) {
         make, line)),
     h('section', { class: 'card' }, h('h2', { text: 'これまでに作ったファイル' }), !list.length && h('p', { class: 'dim', text: 'まだありません。' }),
       list.map((x) => h('article', { class: `file${x.state === 'ok' ? '' : ' is-bad'}` }, h('header', null, h('b', { text: x.label }), h('span', { class: 'path', text: x.name }), h('span', { class: 'dim', text: dateTime(x.ts) }),
+        x.changed && h('span', { class: 'bad', text: '検査のあとで変更されています' }),
         h('span', { class: 'right' }, x.exists ? [btn('フォルダーで表示', async () => { try { await api.reveal(x.id); } catch (e) { toast(e.message, 'error'); } }), h('a', { class: 'btn', href: api.fileUrl(x.id), text: '保存', download: x.name })] : x.state === 'ok' && h('span', { class: 'dim', text: 'ファイルは移動されたか、削除されています' }))), checksOf(x), thumbs(x))))));
 }

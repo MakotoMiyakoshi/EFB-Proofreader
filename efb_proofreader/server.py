@@ -35,7 +35,7 @@ class Body(BaseModel):
 
 
 class Decision(Body):
-    action: Literal["accept", "reject", "hold", "reset", "edit"]
+    action: Literal["accept", "reject", "hold", "reset", "edit", "route"]
     revision: int
     final: dict[str, Any] | None = None
     route: Literal["both", "pdf", "word"] | None = None
@@ -68,6 +68,7 @@ class NewItem(Place):
     english_sheet: int | None = None
     priority: Literal["A", "B", "C"] | None = None
     accept: bool = False
+    request: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class Anchor(Body):
@@ -92,6 +93,7 @@ class NewNote(Body):
     sheet: int = Field(ge=1)
     side: Literal["left", "right", "single"] | None = None
     rect: list[float] = Field(min_length=4, max_length=4)
+    request: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class SheetMap(Body):
@@ -230,7 +232,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
             if not sha:
                 raise StoreError("no_document", "この章には校閲入りPDFがありません。", None, 409)
             row = s._with_leaf(sha, [{"sheet": b["sheet"], "rect": b["rect"]}])[0]
-            return s.store.add_note(b["ch"], sha, b["sheet"], b["side"] or row["side"], row["printed"], b["rect"])
+            return s.store.add_note(b["ch"], sha, b["sheet"], b["side"] or row["side"], row["printed"], b["rect"], request=b["request"])
         return {"note": await call(work)}
 
     async def set_note(r):
@@ -242,7 +244,10 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         eid = b.get("event_id")
         if eid is not None and not isinstance(eid, int):
             raise StoreError("bad_request", "送られた内容の形が正しくありません。")
-        return await call(lambda: s.store.undo(eid, session=_session(r)))
+        req = b.get("request")
+        if req is not None and not (isinstance(req, str) and 8 <= len(req) <= 64):
+            raise StoreError("bad_request", "送られた内容の形が正しくありません。")
+        return await call(lambda: s.store.undo(eid, session=_session(r), request=req))
 
     async def position(r):
         b = await body(r)

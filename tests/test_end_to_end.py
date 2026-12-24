@@ -8,6 +8,7 @@ import pymupdf
 import pytest
 
 from efb_proofreader import config, demo
+from efb_proofreader.store import StoreError
 from efb_proofreader.outputs import Outputs
 from efb_proofreader.service import Service
 from efb_proofreader.workers import Workers
@@ -96,6 +97,9 @@ def test_import_decide_export_and_check(ready):
     assert sum(1 for p in doc for _ in p.annots()) == n
     doc.close()
     assert out.thumb(res["files"][0]["id"], 0).stat().st_size > 1000
+    path.write_bytes(path.read_bytes() + b"\n")  # changed by hand after the check
+    with pytest.raises(StoreError):
+        out.file(res["files"][0]["id"])
 
 
 def test_selection_on_the_scan_becomes_a_correction(ready):

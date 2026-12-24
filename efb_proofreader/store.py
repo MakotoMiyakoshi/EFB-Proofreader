@@ -27,7 +27,7 @@ STATUSES = ("pending", "accepted", "rejected", "held")
 ROUTES = ("both", "pdf", "word")
 POSITIONS = ("missing", "ambiguous", "proposed", "verified")
 NOTE_STATUSES = ("open", "agreed", "needs_reply", "replied", "reference", "held")
-ACTIONS = {"accept": "accepted", "reject": "rejected", "hold": "held", "reset": "pending", "edit": None}
+ACTIONS = {"accept": "accepted", "reject": "rejected", "hold": "held", "reset": "pending", "edit": None, "route": None}
 
 SCHEMA = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
@@ -186,6 +186,8 @@ class Store:
         self.path = Path(path)
         self._lock = threading.RLock()
         fresh = not self.path.exists()
+        if fresh and any(self.path.parent.glob(f"{self.path.stem}.before-restore-*.sqlite3")):
+            raise StoreError("restore_unfinished", "復元が途中で終わっています。判断の記録は同じフォルダーの before-restore の付いたファイルに残っています。空の記録では始めません。", self.path.name, 409)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self._conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False, timeout=busy_ms / 1000)
@@ -300,6 +302,11 @@ class Store:
             (now(), actor, session, entity, uid, action, None if before is None else dumps(before), None if after is None else dumps(after), undoes, note))
         return int(cur.lastrowid)
 
+    @staticmethod
+    def _done(c: sqlite3.Connection, request: str | None) -> sqlite3.Row | None:
+        """The event of an attempt that was already carried out."""
+        return c.execute("SELECT * FROM events WHERE note=? ORDER BY id LIMIT 1", (request,)).fetchone() if request else None
+
     # ---- documents and chapters -------------------------------------------------------------
 
     def add_document(self, sha: str, name: str, source_path: str, size: int, sheets: int, facts: dict, actor: str = "app") -> None:
@@ -389,7 +396,23 @@ class Store:
                       (marked, marked_sheet, clean, clean_sheet, state, now()))
             if not r or r["clean_sheet"] != clean_sheet:  # the measurements belong to the former pair
                 c.execute("UPDATE sheet_maps SET metrics='{}', reason='' WHERE marked_sha=? AND clean_sha=? AND marked_sheet=?", (marked, clean, marked_sheet))
+                self._drop_places(c, marked, clean, marked_sheet, {r["clean_sheet"] if r else None, clean_sheet} - {None}, actor)
             self._event(c, "sheet_map", None, "set", dict(r) if r else None, {"marked_sheet": marked_sheet, "clean_sheet": clean_sheet, "state": state}, actor)
+
+    def _drop_places(self, c: sqlite3.Connection, marked: str, clean: str, marked_sheet: int, clean_sheets: set[int], actor: str) -> None:
+        """Places on the marked proof that rest on a pair of sheets which has just been changed are no longer valid."""
+        rows = c.execute("SELECT item_uid, doc, sheet FROM anchors WHERE (doc='marked' AND document_sha=?) OR (doc='clean' AND document_sha=?)", (marked, clean)).fetchall()
+        for uid in sorted({r["item_uid"] for r in rows if (r["sheet"] == marked_sheet if r["doc"] == "marked" else r["sheet"] in clean_sheets)}):
+            before = self._snapshot(c, uid)
+            if not before["anchors"].get("marked"):
+                continue
+            if json.loads(c.execute("SELECT payload FROM items WHERE uid=?", (uid,)).fetchone()[0]).get("quote"):
+                c.execute("DELETE FROM anchors WHERE item_uid=? AND doc='marked'", (uid,))  # is looked for again
+            else:  # framed by hand, cannot be found again by its wording
+                c.execute("UPDATE anchors SET status='proposed' WHERE item_uid=? AND doc='marked' AND status='verified'", (uid,))
+            if before["decision"]["status"] == "accepted":
+                c.execute("UPDATE decisions SET status='pending', needs_recheck=1, revision=revision+1, updated_at=? WHERE item_uid=?", (now(), uid))
+            self._event(c, "item", uid, "pair_changed", before, self._snapshot(c, uid), actor="app")
 
     def sheet_maps(self, marked: str, clean: str) -> dict[int, dict]:
         return {r["marked_sheet"]: {"clean_sheet": r["clean_sheet"], "state": r["state"], "metrics": json.loads(r["metrics"]), "reason": r["reason"]}
@@ -447,14 +470,26 @@ class Store:
             uid = None
             if use_incoming:
                 old = c.execute("SELECT * FROM items WHERE uid=?", (r["item_uid"],)).fetchone()
-                uid = self._insert_item(c, json.loads(r["payload"]), old["origin"], r["import_id"], old["version"] + 1)
-                c.execute("UPDATE items SET superseded=1 WHERE uid=?", (old["uid"],))
+                uid = self._insert_item(c, json.loads(r["payload"]), old["origin"], r["import_id"],
+                                        c.execute("SELECT max(version) FROM items WHERE project=? AND ext_id=?", (old["project"], old["ext_id"])).fetchone()[0] + 1)
+                c.execute("UPDATE items SET superseded=1 WHERE project=? AND ext_id=? AND uid<>?", (old["project"], old["ext_id"], uid))
             c.execute("UPDATE import_conflicts SET state=? WHERE id=?", ("replaced" if use_incoming else "kept", conflict_id))
             self._event(c, "item", r["item_uid"], "resolve_import", None, {"conflict": conflict_id, "new_uid": uid}, actor)
             return uid
 
-    def create_item(self, payload: dict, anchors: list[dict], origin: str = "user", accept: bool = False, actor: str = "user", session: str | None = None) -> int:
-        """A candidate made by the user (or a suggestion). The ID is assigned here so that it is unique."""
+    def create_item(self, payload: dict, anchors: list[dict], origin: str = "user", accept: bool = False, actor: str = "user", session: str | None = None,
+                    request: str | None = None) -> int:
+        """A candidate made by the user (or a suggestion). The ID is assigned here so that it is unique.
+        `request` names the attempt: sent again after a lost answer, it leads to the same item."""
+        with self.tx() as c:
+            done = self._done(c, request)
+            if done:
+                uid = done["entity_uid"]
+                accept = accept and self._snapshot(c, uid)["decision"]["revision"] == 0
+        if done:
+            if accept:
+                self.decide(uid, "accept", 0, actor=actor, session=session)
+            return uid
         with self.tx() as c:
             p = dict(payload)
             if not p.get("id"):
@@ -465,7 +500,7 @@ class Store:
             uid = self._insert_item(c, p, origin, None)
             for a in anchors:
                 self._write_anchor(c, uid, a)
-            self._event(c, "item", uid, "create", None, self._snapshot(c, uid), actor, session)
+            self._event(c, "item", uid, "create", None, self._snapshot(c, uid), actor, session, note=request)
         if accept:
             self.decide(uid, "accept", 0, actor=actor, session=session)
         return uid
@@ -550,8 +585,8 @@ class Store:
                 src = {r["role"]: r["sha256"] for r in c.execute("SELECT role, sha256 FROM chapter_sources WHERE ch=?", (row["ch"],))}
                 new_final = clean_final(payload, final) if final is not None else d["final"]
                 edited = new_final != default_final(payload)
-                status = ACTIONS[action]
-                recheck = 0
+                status = ACTIONS[action] or d["status"]
+                recheck = d["needs_recheck"] if action == "route" else 0
                 if action == "edit":
                     if new_final == d["final"] and (route is None or route == d["route"]):
                         status, recheck = d["status"], d["needs_recheck"]
@@ -559,7 +594,7 @@ class Store:
                         status, recheck = "pending", 1
                     else:
                         status, recheck = d["status"], d["needs_recheck"]
-                if status == "accepted":
+                if status == "accepted" and action != "route":  # a changed way of output is no new judgement
                     check_final(payload, new_final)
                     if payload["document"] != "DEMO" and payload["document"] != src.get("clean"):
                         raise StoreError("other_version", "この候補は別の版の清刷りに対するものです。現在の版で位置と文言を確かめるまで採用できません。", {"candidate": payload["document"][:12]}, 409)
@@ -568,16 +603,22 @@ class Store:
                         c.execute("UPDATE anchors SET status='verified', evidence=json_set(evidence, '$.verified_by', 'accept', '$.verified_at', ?) WHERE item_uid=? AND doc='marked'", (now(), uid))
                 c.execute("UPDATE decisions SET status=?, edited=?, final=?, route=?, needs_recheck=?, based_on=?, revision=revision+1, updated_at=? WHERE item_uid=?",
                           (status, int(edited), dumps(new_final), route or d["route"], recheck,
-                           dumps({k: src[k] for k in ("clean", "marked") if k in src} if status == "accepted" else d["based_on"]), now(), uid))
+                           dumps({k: src[k] for k in ("clean", "marked") if k in src} if status == "accepted" and action != "route" else d["based_on"]), now(), uid))
                 self._event(c, "item", uid, action, before, self._snapshot(c, uid), actor, session)
         if conflict:
             raise conflict
         return self.item(uid)
 
-    def undo(self, event_id: int | None = None, actor: str = "user", session: str | None = None) -> dict:
-        """Undo one decision (the latest by default) by writing a new event. Refuses if the item has changed since."""
+    def undo(self, event_id: int | None = None, actor: str = "user", session: str | None = None, request: str | None = None) -> dict:
+        """Undo one decision (the latest by default) by writing a new event. Refuses if the item has changed since.
+        The same `request` sent twice undoes only once."""
         with self.tx() as c:
-            undoable = "('accept','reject','hold','reset','edit','anchor','note')"
+            done = self._done(c, request)
+        if done:
+            e, uid = done["entity"], done["entity_uid"]
+            return {"entity": e, "uid": uid, "undone": "repeat", "event": done["undoes"], e: self.item(uid) if e == "item" else self.note(uid)}
+        with self.tx() as c:
+            undoable = "('accept','reject','hold','reset','edit','route','anchor','note')"
             r = c.execute(
                 f"SELECT * FROM events e WHERE entity IN ('item','note') AND action IN {undoable} AND actor='user' AND NOT EXISTS(SELECT 1 FROM events u WHERE u.undoes=e.id) "
                 + ("AND id=?" if event_id else "ORDER BY id DESC LIMIT 1"), (event_id,) if event_id else ()).fetchone()
@@ -590,7 +631,7 @@ class Store:
                     raise StoreError("changed_since", "その後の変更があるため、この操作だけを取り消せません。", None, 409)
                 c.execute("UPDATE notes SET status=?, transcription=?, reply=?, revision=revision+1, updated_at=? WHERE uid=?",
                           (before["status"], before["transcription"], before["reply"], now(), uid))
-                self._event(c, "note", uid, "undo", cur, self._note_state(c, uid), actor, session, undoes=r["id"])
+                self._event(c, "note", uid, "undo", cur, self._note_state(c, uid), actor, session, undoes=r["id"], note=request)
             else:
                 cur = self._snapshot(c, uid)
                 if cur["decision"]["revision"] != after["decision"]["revision"]:
@@ -604,7 +645,7 @@ class Store:
                         self._write_anchor(c, uid, old)
                     elif new and old is None:
                         c.execute("DELETE FROM anchors WHERE item_uid=? AND doc=?", (uid, doc))
-                self._event(c, "item", uid, "undo", cur, self._snapshot(c, uid), actor, session, undoes=r["id"])
+                self._event(c, "item", uid, "undo", cur, self._snapshot(c, uid), actor, session, undoes=r["id"], note=request)
             entity, undone = r["entity"], r["action"]
         return {"entity": entity, "uid": uid, "undone": undone, "event": r["id"], entity: self.item(uid) if entity == "item" else self.note(uid)}
 
@@ -709,13 +750,17 @@ class Store:
             raise StoreError("no_note", "その書き込みは見つかりません。", uid, 404)
         return dict(r)
 
-    def add_note(self, ch: str, sha: str, sheet: int, side: str | None, printed: str | None, rect: list[float], actor: str = "user") -> dict:
+    def add_note(self, ch: str, sha: str, sheet: int, side: str | None, printed: str | None, rect: list[float], actor: str = "user", request: str | None = None) -> dict:
         """A mark the detection missed, outlined by the user."""
+        with self.tx() as c:
+            done = self._done(c, request)
+        if done:
+            return self.note(done["entity_uid"])
         with self.tx() as c:
             fp = hashlib.sha256(dumps(["user", sheet, rect, now()]).encode()).hexdigest()[:32]
             uid = int(c.execute("INSERT INTO notes(ch, document_sha, sheet, side, printed, origin, colour, rect, fingerprint) VALUES(?,?,?,?,?,'user','',?,?)",
                                 (ch, sha, sheet, side, printed, dumps(rect), fp)).lastrowid)
-            self._event(c, "note", uid, "create", None, {"sheet": sheet, "rect": rect}, actor)
+            self._event(c, "note", uid, "create", None, {"sheet": sheet, "rect": rect}, actor, note=request)
         return self.note(uid)
 
     def set_note(self, uid: int, revision: int, status: str | None = None, transcription: str | None = None, reply: str | None = None,

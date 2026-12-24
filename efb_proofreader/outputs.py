@@ -6,6 +6,7 @@ read back and checked, and only then given its final, new name. Older results ar
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -49,6 +50,7 @@ def _plain(text: str) -> str:
 class Outputs:
     def __init__(self, service: Service):
         self.s = service
+        self._hashes: dict[tuple, str] = {}
 
     # ---- what would go out ------------------------------------------------------------------
 
@@ -59,11 +61,14 @@ class Outputs:
         accepted = [i for i in items if i["decision"]["status"] == "accepted"]
         excluded = [{"uid": i["uid"], "id": i["id"], "reasons": i["blocked"], "text": " ".join(REASONS[b] for b in i["blocked"])} for i in accepted if i["blocked"]]
         warnings = self.s.state_warnings(ch)
+        running = ch not in self.s.checked
         blockers = [w for w in warnings if w["code"] in ("clean_is_scan", "wrong_pair", "marked_changed", "clean_changed", "marked_missing", "clean_missing", "marked_unreadable", "clean_unreadable")]
         src = s.sources(ch)
         for role, label in (("marked", "校閲入りPDF"), ("clean", "清刷りPDF")):
             if not src.get(role):
                 blockers.append({"code": f"no_{role}", "message": f"{label}がまだありません。"})
+        if running:
+            blockers.append({"code": "not_checked", "message": "入力ファイルの確認がまだ終わっていません。"})
         if excluded:
             blockers.append({"code": "unresolved", "message": f"採用済みのうち{len(excluded)}件が出力できない状態です。"})
         if s.open_conflicts(ch):
@@ -78,8 +83,10 @@ class Outputs:
     # ---- the request for each writer --------------------------------------------------------
 
     @staticmethod
-    def _op(i: dict, name: str) -> dict:
+    def _op(i: dict, name: str, source: str) -> dict:
         a, f, kind = i["anchors"]["marked"], i["decision"]["final"], i["kind"]
+        if a["document_sha"] != source:
+            raise StoreError("version", "位置が別の版のPDFに対するものです。出力を中止しました。", {"item": i["id"]}, 409)
         op: dict[str, Any] = {"id": name, "label": name, "op": kind, "sheet": a["sheet"], "quads": a["quads"], "rect": a["rect"]}
         if kind in ("replace", "insert"):
             op["new_text"] = _plain(f["target"])
@@ -100,12 +107,12 @@ class Outputs:
     def _rows(self, items: list[dict], notes: list[dict], crops: dict[int, str], names: dict[str, str]) -> list[dict]:
         rows = []
         for i in items:
-            a = i["anchors"].get("marked") or i["anchors"].get("clean") or {}
+            a = (i["anchors"].get("marked") or {}) if i["position"] == "verified" else {}  # an uncertain place is not stated
             f, kind, route = i["decision"]["final"], i["kind"], i["decision"]["route"]
             term = f.get("term") or {}
             text = f.get("target", "")
             rows.append({
-                "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet") or i["sheet"], "side": a.get("side") or i["side"], "printed": a.get("printed") or i["printed"],
+                "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet"), "side": a.get("side") or i["side"], "printed": a.get("printed") or i["printed"],
                 "line_no": a.get("line_no"), "landmark": i["locator"] or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"],
                 "corrected": term.get("head", "") if kind == "index" else ("" if kind in ("query", "delete") else text),
                 "before": (i["before"] + i["quote"] if i["edge"] == "after" else i["before"]) if kind == "insert" else i["before"],
@@ -130,7 +137,7 @@ class Outputs:
             b = self.survey(ch)["blockers"]
             if b:
                 raise StoreError("blocked", "返送候補はまだ作れません。" + " ".join(x["message"] for x in b), {"blockers": b}, 409)
-        return self.s.start_job("export", ch, lambda job: self._run(job, ch, kinds, purpose))
+        return self.s.start_job("export", ch, lambda job: self._run(job, ch, kinds, purpose), tag=(tuple(kinds), purpose))
 
     def _run(self, job: Job, ch: str, kinds: list[str], purpose: str) -> dict:
         ws, store, w = self.s.ws, self.s.store, self.s.workers.batch
@@ -139,12 +146,19 @@ class Outputs:
         if shutil.disk_usage(folder).free < MIN_FREE:
             raise StoreError("disk_full", "ディスクの空きが足りないため、出力を始めませんでした。", None, 507)
         self.s.backup("export")
-        items = store.items(ch)  # one consistent reading; later changes belong to the next export
-        survey = self.survey(ch)
+        if purpose == "candidate":  # the originals themselves, not only our copies
+            files = next(c for c in ws.chapters if c.ch == ch)
+            now_src = store.sources(ch)
+            for role in ("marked", "clean"):
+                if w.run("sha256", getattr(files, role)) != now_src.get(role):
+                    raise StoreError("input_changed", "入力ファイルが、読み込んだときから変わっています。プログラムを起動し直して確かめてください。", {"role": role}, 409)
+        with store._lock:  # one consistent reading; later changes belong to the next export
+            items, survey, src, notes_now = store.items(ch), self.survey(ch), store.sources(ch), store.notes(ch)
+        if purpose == "candidate" and survey["blockers"]:
+            raise StoreError("blocked", "返送候補はまだ作れません。" + " ".join(x["message"] for x in survey["blockers"]), {"blockers": survey["blockers"]}, 409)
         chosen = [i for i in items if i["exportable"]]
         names = _names(items)
-        replies = [n for n in store.notes(ch) if n["status"] == "replied"]
-        src = store.sources(ch)
+        replies = [n for n in notes_now if n["status"] == "replied"]
         real = ws.kind == "production" and purpose == "candidate"
         stamp = None if real else "試験出力・返送不可" if ws.kind != "production" else "確認用・返送不可"
         style = {"author": str(store.settings().get("author", "")), **(store.settings().get("style") or {})}
@@ -160,7 +174,7 @@ class Outputs:
                 job.step(f"{label.split('_')[0]}を作っています")
                 try:
                     if k == "pdf":
-                        ops = [self._op(i, names[i["id"]]) for i in chosen if i["decision"]["route"] != "word"] + [self._reply_op(n) for n in replies]
+                        ops = [self._op(i, names[i["id"]], src["marked"]) for i in chosen if i["decision"]["route"] != "word"] + [self._reply_op(n) for n in replies]
                         checks = self._pdf(job, src["marked"], part, ops, style, stamp)
                         members = [{"uid": i["uid"], "id": i["id"], "revision": i["decision"]["revision"], "kind": i["kind"], "sheet": i["anchors"]["marked"]["sheet"], "rect": i["anchors"]["marked"]["rect"]}
                                    for i in chosen if i["decision"]["route"] != "word"] + [{"note": n["uid"], "id": f"R{n['uid']:03d}", "revision": n["revision"], "kind": "reply", "sheet": n["sheet"], "rect": n["rect"]} for n in replies]
@@ -168,7 +182,7 @@ class Outputs:
                     else:
                         rows_items = items if k != "submission" else [i for i in chosen]
                         crops = self._crops(src.get("marked"), rows_items, tmp)
-                        rows = self._rows(rows_items, replies if k == "submission" else store.notes(ch) if k == "excel" else replies, crops, names)
+                        rows = self._rows(rows_items, replies if k == "submission" else notes_now if k == "excel" else replies, crops, names)
                         meta = {"workspace": ws.kind if real or ws.kind != "production" else "test", "chapter": ch, "chapter_title": next(c["title"] for c in store.chapters() if c["ch"] == ch),
                                 "proof": "再校", "pdf_name": pdf_name, "author": style["author"], "created": now(), "mark": stamp or "", "book": str(store.settings().get("book", ""))}
                         checks = w.run("build_word", k, rows, meta, str(part), str(store.settings().get("paper", ws.paper)), timeout=300)
@@ -219,11 +233,20 @@ class Outputs:
 
     def listing(self, ch: str | None) -> list[dict]:
         return [{**{k: x[k] for k in ("id", "ts", "ch", "kind", "state", "checks", "items", "output_sha")}, "label": KINDS[x["kind"]][0].split("_")[0], "name": Path(x["path"]).name,
-                 "exists": x["state"] == "ok" and Path(x["path"]).exists(), "thumbs": len(x["items"]) if x["kind"] == "pdf" else 0} for x in self.s.store.exports(ch)]
+                 "exists": x["state"] == "ok" and Path(x["path"]).exists(), "changed": x["state"] == "ok" and Path(x["path"]).exists() and not self._unchanged(Path(x["path"]), x["output_sha"]), "thumbs": len(x["items"]) if x["kind"] == "pdf" else 0} for x in self.s.store.exports(ch)]
+
+    def _unchanged(self, p: Path, sha: str | None) -> bool:
+        st = p.stat()
+        key = (str(p), st.st_mtime_ns, st.st_size)
+        if key not in self._hashes:
+            self._hashes[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+        return self._hashes[key] == sha
 
     def file(self, xid: int) -> tuple[Path, dict]:
         x = next((x for x in self.s.store.exports() if x["id"] == xid), None)
         p = Path(x["path"]) if x and x["state"] == "ok" else None
+        if p is not None and p.is_file() and not self._unchanged(p, x["output_sha"]):
+            raise StoreError("file_changed", "このファイルは、検査のあとで変更されています。そのままでは渡せません。フォルダーで確かめるか、出力し直してください。", None, 409)
         root = self.s.ws.sub("exports").resolve()
         if p is None or not p.is_file() or root not in p.resolve().parents:
             raise StoreError("no_file", "出力したファイルが見つかりません。", None, 404)
@@ -243,5 +266,8 @@ class Outputs:
 
     def reveal(self, xid: int) -> None:
         import subprocess
-        p, _ = self.file(xid)
+        x = next((x for x in self.s.store.exports() if x["id"] == xid and x["state"] == "ok"), None)
+        p = Path(x["path"]) if x else None
+        if p is None or not p.is_file():
+            raise StoreError("no_file", "出力したファイルが見つかりません。", None, 404)
         subprocess.Popen(["explorer.exe", f"/select,{p}"])  # noqa: S603,S607

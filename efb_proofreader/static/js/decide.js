@@ -44,7 +44,7 @@ const CHOICES = [{ label: '保存されている版を残す', value: 'theirs' }
 async function itemConflict(error, item, body, again) {
   const theirs = error.detail.current, wanted = RESULT[body.action];
   if (!theirs) { toast(error.message, 'error'); return; }
-  if (theirs.decision.status === wanted && (!body.final || JSON.stringify(savedFinal(theirs)) === JSON.stringify(body.final))) {
+  if ((body.action === 'route' ? theirs.decision.route === body.route : theirs.decision.status === wanted && (!body.route || theirs.decision.route === body.route)) && (!body.final || JSON.stringify(savedFinal(theirs)) === JSON.stringify(body.final))) {
     // The earlier attempt had reached the database although its answer was lost.
     S.drafts.delete(item.uid); putItem(theirs); emit('items'); toast(`${item.id} はすでに保存されていました。`);
     if (S.uid === item.uid) advance(item.uid);
@@ -96,7 +96,7 @@ export async function decide(action) {
 export function setRoute(route) {
   const item = currentItem();
   if (!item || saver.busy) { renderPanel(); return; }
-  const sendWith = (revision) => run({ key: `item:${item.uid}`, label: `${item.id} の出し方`, send: () => api.decide(item.uid, { action: 'accept', revision, route }), done: itemDone(item, { stay: true, message: '保存しました' }), conflict: (e) => itemConflict(e, item, { action: 'accept', final: null }, sendWith) });
+  const sendWith = (revision) => run({ key: `item:${item.uid}`, label: `${item.id} の出し方`, send: () => api.decide(item.uid, { action: 'route', revision, route }), done: itemDone(item, { stay: true, message: '保存しました' }), conflict: (e) => itemConflict(e, item, { action: 'route', final: null, route }, sendWith) });
   sendWith(item.decision.revision);
 }
 
@@ -129,7 +129,7 @@ const place = (sel) => ({ doc: sel.sha, sheet: sel.sheet, side: sel.side, ...(se
 // ---- new item ------------------------------------------------------------------------------------------------
 export async function create(d, accept) {
   if (saver.busy) return;
-  const body = { ch: S.ch, kind: d.kind, ...place(d.selection), ...(d.edge ? { edge: d.edge } : {}), target: d.target, reason: d.reason, priority: d.priority, ...(d.term ? { term: d.term } : {}), ...(d.tex ? { tex: d.tex } : {}), accept };
+  const body = { request: crypto.randomUUID(), ch: S.ch, kind: d.kind, ...place(d.selection), ...(d.edge ? { edge: d.edge } : {}), target: d.target, reason: d.reason, priority: d.priority, ...(d.term ? { term: d.term } : {}), ...(d.tex ? { tex: d.tex } : {}), accept };
   await run({
     key: 'new', label: '新しい項目', send: () => api.createItem(body),
     done: (r) => {
@@ -143,7 +143,8 @@ export async function create(d, accept) {
 /** A mark the detection has missed: the frame drawn by the user becomes one more entry of the list. */
 export async function createNote(sel) {
   if (saver.busy) return;
-  await run({ key: 'new-note', label: '朱書きの追加', send: () => api.createNote({ ch: S.ch, sheet: sel.sheet, side: sel.side, rect: sel.rect }).then((note) => ({ note })), done: (r) => { putNote(r.note); W.jp.select(null); emit('items'); emit('goto', { mode: 'notes', uid: r.note.uid, still: true }); toast(`朱${r.note.uid} を加えました。`); } });
+  const request = crypto.randomUUID();
+  await run({ key: 'new-note', label: '朱書きの追加', send: () => api.createNote({ request, ch: S.ch, sheet: sel.sheet, side: sel.side, rect: sel.rect }).then((note) => ({ note })), done: (r) => { putNote(r.note); W.jp.select(null); emit('items'); emit('goto', { mode: 'notes', uid: r.note.uid, still: true }); toast(`朱${r.note.uid} を加えました。`); } });
 }
 
 // ---- editor marks ----------------------------------------------------------------------------------------------
@@ -175,8 +176,9 @@ export async function setNote(change, { stay = false, message } = {}) {
 // ---- undo ----------------------------------------------------------------------------------------------------------
 export async function undo() {
   if (saver.busy) return;
+  const request = crypto.randomUUID(); // the same for a retry, so that it never undoes a second step
   await run({
-    key: 'undo', label: '取消', send: () => api.undo(),
+    key: 'undo', label: '取消', send: () => api.undo(request),
     done: (r) => {
       const last = typed[typed.length - 1], own = last && (r.entity === 'note' ? last.note === r.uid : last.uid === r.uid) ? typed.pop() : null;
       if (r.item) {
