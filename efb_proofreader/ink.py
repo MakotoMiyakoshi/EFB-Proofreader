@@ -82,6 +82,8 @@ class _Stroke:
     ends: np.ndarray | None = None  # 2 x 2 px, the two ends of a leader line
     line: bool = False
     ring: bool = False  # a leader line that starts at a ring drawn in the same stroke; ends[0] is at the ring
+    pieces: list[tuple[int, int, int, int]] | None = None  # boxes, when the stroke was put together again
+    target_ring: bool = False  # the ring is drawn around the printed word, not around the note
 
     def tick_like(self, s: float) -> bool:
         return self.red + self.other < 0.3 and max(self.size(s)) <= 7.5 and self.length < 1.7 * math.hypot(*self.size(s))
@@ -97,10 +99,12 @@ def _coloured(raster: Raster) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     chroma = cv2.subtract(hi, lo)
     redness = cv2.subtract(r, cv2.max(g, b))
     out = []
-    for strong, weak in ((redness > 45, redness > 22), ((chroma > 60) & (redness < 15), (chroma > 32) & (redness < 15))):
-        n, lab = cv2.connectedComponents(weak.astype(np.uint8), connectivity=8)
+    s = raster.px_per_pt
+    # a pale stroke or stamp has no strong pixels; it counts by its size (print edges are coloured too, but tiny)
+    for strong, weak, size, area in ((redness > 45, redness > 22, 3.0, 20), ((chroma > 60) & (redness < 15), (chroma > 32) & (redness < 15), 5.0, 150)):
+        n, lab, st, _ = cv2.connectedComponentsWithStats(weak.astype(np.uint8), connectivity=8)
         core = np.bincount(lab[strong], minlength=n)
-        keep = core >= 6
+        keep = (core >= 6) | ((np.maximum(st[:, 2], st[:, 3]) >= size * s) & (st[:, 4] >= area))
         keep[0] = False
         out.append(keep[lab].astype(np.uint8))
     return out[0], out[1], chroma
@@ -124,6 +128,19 @@ def _added(raster: Raster, expected: np.ndarray, column: np.ndarray, coloured: n
     n, lab, st, _ = cv2.connectedComponentsWithStats(dark)
     core = np.bincount(lab[gray < 200], minlength=n)
     keep = (st[:, 4] >= 9) & (core >= 4) & (np.maximum(st[:, 2], st[:, 3]) >= 4)
+    keep[0] = False
+    return keep[lab].astype(np.uint8)
+
+
+def _pale(raster: Raster, coloured: np.ndarray, chroma: np.ndarray) -> np.ndarray:
+    """Pencil on a sheet without a clean print: grey strokes that never get as dark as print. Only a hint."""
+    gray = raster.gray()
+    s = raster.px_per_pt
+    near = np.ones((2 * round(0.8 * s) + 1,) * 2, np.uint8)
+    pale = ((gray < 215) & (chroma < 45) & (cv2.dilate((gray < 90).astype(np.uint8), near) == 0) & (cv2.dilate(coloured, near) == 0)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(pale, connectivity=8)
+    w, h = st[:, 2] / s, st[:, 3] / s
+    keep = (np.maximum(w, h) >= 4) & (np.minimum(w, h) >= 1.5) & (st[:, 4] < 0.5 * st[:, 2] * st[:, 3])
     keep[0] = False
     return keep[lab].astype(np.uint8)
 
@@ -170,6 +187,9 @@ def _as_leader(sk: _Stroke, win: np.ndarray, s: float) -> None:
     holes = [c for c, t in zip(contours, tree[0]) if t[3] >= 0 and cv2.contourArea(c) > 55 * s * s]
     h, w = win.shape
     diag = math.hypot(w, h) / s
+    width = float(solid.sum()) / (s * s) / max(1.0, outer)
+    if not holes and width > min(4.5, max(2.8, 0.07 * diag)):  # characters that touch, or a highlighter, not a pen line
+        return
     if not holes:
         if outer < 1.75 * diag:
             sk.line = True
@@ -226,6 +246,62 @@ def _line_ends(win: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------------------------- joining strokes to remarks
+
+
+def _axis(sk: _Stroke) -> np.ndarray:
+    """The two ends of a simple stroke, px."""
+    if sk.ends is not None:
+        return sk.ends
+    c = sk.pts - sk.pts.mean(0)
+    u = np.linalg.svd(c.T @ c)[0][:, 0]
+    t = c @ u
+    return np.array([sk.pts[int(np.argmin(t))], sk.pts[int(np.argmax(t))]], np.float64)
+
+
+def _heading(sk: _Stroke, end: np.ndarray, s: float) -> np.ndarray:
+    """Unit direction in which the stroke leaves at this end, from its last 15 pt."""
+    d = np.hypot(*(sk.pts - end).T)
+    k = (d > 3 * s) & (d < 15 * s)
+    v = end - (sk.pts[k].mean(0) if k.any() else sk.pts.mean(0))
+    return v / max(1e-6, float(np.hypot(*v)))
+
+
+def _mend(strokes: list[_Stroke], s: float) -> list[_Stroke]:
+    """Put pieces of one drawn line together again: print under the pen interrupts the colour."""
+    strokes = list(strokes)
+    while True:
+        plain = [i for i, k in enumerate(strokes) if not k.ring and (k.line or (max(k.size(s)) >= 5 and k.length < 1.35 * math.hypot(*k.size(s)) and k.area / (s * s) < 3.5 * k.length))]
+        ends = {i: _axis(strokes[i]) for i in plain}
+        best = None
+        for n, i in enumerate(plain):
+            for j in plain[n + 1:]:
+                a, b = strokes[i], strokes[j]
+                if not (a.line or b.line) or (a.red + a.other > 0.3) != (b.red + b.other > 0.3):
+                    continue
+                room = min(40.0, max(4.0, 0.2 * (a.length + b.length))) * s
+                if max(_box_gap(a.box, b.box)) > room:
+                    continue
+                for e in (0, 1):
+                    for f in (0, 1):
+                        v = ends[j][f] - ends[i][e]
+                        gap = float(np.hypot(*v))
+                        if gap > room or (best is not None and gap >= best[0]):
+                            continue
+                        ha, hb = _heading(a, ends[i][e], s), _heading(b, ends[j][f], s)
+                        if float(ha @ -hb) < 0.96:  # 16 degrees
+                            continue
+                        side = abs(ha[0] * v[1] - ha[1] * v[0])
+                        if side <= max(2.0 * s, 0.2 * gap) and float(ha @ v) > -4.0 * s:
+                            best = (gap, i, j, e, f)
+        if best is None:
+            return strokes
+        _, i, j, e, f = best
+        a, b = strokes[i], strokes[j]
+        area = a.area + b.area
+        c = _Stroke(_union_box([a.box, b.box]), np.vstack([a.pts, b.pts]), area, a.length + b.length, (a.red * a.area + b.red * b.area) / area, (a.other * a.area + b.other * b.area) / area,
+                    min(a.grey, b.grey), np.array([ends[i][1 - e], ends[j][1 - f]], np.float64), pieces=(a.pieces or [a.box]) + (b.pieces or [b.box]))
+        c.line = math.hypot(*c.size(s)) >= LEADER_LENGTH
+        strokes = [k for n, k in enumerate(strokes) if n not in (i, j)] + [c]
 
 
 class _Groups:
@@ -306,7 +382,9 @@ def _join_strokes(strokes: list[_Stroke], s: float, column: np.ndarray, leaves: 
     leaders: dict[int, set[int]] = {}
     for i in lines:
         sk = strokes[i]
-        near = (0.0, -1, 0) if sk.ring else None  # a ring is the note itself
+        x, y = (int(v) for v in sk.ends[0])
+        in_text = sk.ring and not outside((x, y, x, y))
+        near = (0.0, -1, 0) if sk.ring else None  # a ring is the note itself, unless a note stands at the other end
         at_end: dict[int, tuple[float, float]] = {}
         for r, ks in signs.items():
             b = box_of(ks)
@@ -321,10 +399,11 @@ def _join_strokes(strokes: list[_Stroke], s: float, column: np.ndarray, leaves: 
                 side = _distance(pts, sk.pts) / s
                 if side <= SIDE_REACH:
                     cost = min(side + 2.0, cost if cost is not None else math.inf)
-            if cost is None or sk.ring:
+            beside = note and out and _distance(pts, sk.pts) / s <= NOTE_GAP
+            if cost is None or (sk.ring and not (in_text and note and (beside or d[1] <= LEADER_REACH and d[1] < d[0]))):
                 continue
-            cost -= 6.0 * note + 4.0 * out
-            if near is None or cost < near[0]:
+            cost += (0.0 if note else 20.0) - 4.0 * out  # a sign is the start of the line only if no note is
+            if near is None or cost < near[0] or near[1] < 0:
                 near = (cost, r, int(d[1] < d[0]))
         for r, d in at_end.items():
             if near is None:
@@ -335,7 +414,8 @@ def _join_strokes(strokes: list[_Stroke], s: float, column: np.ndarray, leaves: 
                 note = written[whole.root(signs[r][0])]
                 if d[1 - near[2]] <= (3.5 if note else NOTE_GAP) and not outside(b):
                     g.join(i, signs[r][0])
-        if near is not None and not sk.ring:
+        if near is not None and near[1] >= 0:
+            sk.target_ring = sk.ring
             g.join(i, signs[near[1]][0])
     for i in lines:
         leaders.setdefault(g.root(i), set()).add(i)
@@ -348,14 +428,18 @@ def _join_strokes(strokes: list[_Stroke], s: float, column: np.ndarray, leaves: 
         if d > note_gap(i, j):
             continue
         la, lb = leaders.get(a, set()), leaders.get(b, set())
-        if la and lb and d > 1.0:
-            continue
+        if la and lb and d > 1.0 and (strokes[i].red + strokes[i].other > 0.3) == (strokes[j].red + strokes[j].other > 0.3):
+            continue  # (a pencil draft and its copy in red are one remark)
         g.join(i, j)
         leaders[g.root(i)] = la | lb
 
-    # 4. a line without a note belongs to whatever it touches
+    # 4. a line without a note belongs to whatever it touches, or to the leader that ends beside it
+    def meets(i: int, j: int) -> bool:
+        return any(a.line and _distance(b.pts, a.ends[e: e + 1].astype(np.float32)) <= NOTE_GAP * s
+                   for a, b in ((strokes[i], strokes[j]), (strokes[j], strokes[i])) for e in (0, 1))
+
     for (i, j), d in sorted(gaps.items(), key=lambda x: x[1]):
-        if d > TOUCH or g.root(i) == g.root(j) or not (strokes[i].line or strokes[j].line):
+        if g.root(i) == g.root(j) or not (strokes[i].line or strokes[j].line) or not (d <= TOUCH or (strokes[i].line and strokes[j].line and d <= NOTE_GAP and meets(i, j))):
             continue
         members = g.members()
         for a, b in ((i, j), (j, i)):
@@ -450,18 +534,67 @@ def _columns(raster: Raster, text_boxes: np.ndarray) -> tuple[np.ndarray, list[R
     return out, leaves
 
 
-def _crossed_out(strokes: list[_Stroke], s: float, height_px: int) -> list[int]:
-    """Long slanting lines through a leaf."""
-    out = []
+def _crossed_out(strokes: list[_Stroke], s: float, width_px: int, height_px: int) -> list[list[int]]:
+    """Long slanting lines through a leaf, one group of strokes for each leaf."""
+    sides: dict[bool, list[int]] = {}
     for i, sk in enumerate(strokes):
         w, h = sk.size(s)
-        if sk.line and h > 0.35 * height_px / s and w > 60 and 0.15 < w / h < 3 and sk.length < 1.35 * math.hypot(w, h):
-            a, b = sk.ends
-            d, q = b - a, sk.pts - a
-            chord = np.abs(d[0] * q[:, 1] - d[1] * q[:, 0]) / max(1e-6, float(np.hypot(*d))) / s  # distance from the straight line
-            if np.percentile(chord, 90) < 0.08 * math.hypot(w, h):  # nearly straight
-                out.append(i)
+        if sk.line and not sk.ring and h > 0.35 * height_px / s and w > 60 and 0.15 < w / h < 3 and sk.length < 1.5 * math.hypot(w, h):
+            if np.percentile(_off_line(sk.pts, sk.ends), 90) < 0.08 * math.hypot(w, h) * s:  # nearly straight
+                sides.setdefault((sk.box[0] + sk.box[2]) / 2 >= width_px / 2, []).append(i)
+    out = []
+    for long in sides.values():
+        group = set(long)
+        for i in long:  # crumbs of the same line: on it, or just beyond its ends
+            a, b = strokes[i].ends
+            for k, o in enumerate(strokes):
+                along = (o.pts - a) @ (b - a) / float((b - a) @ (b - a))
+                if k not in group and not _is_note(o, s) and np.percentile(_off_line(o.pts, strokes[i].ends), 95) < 5 * s and -0.08 < along.min() and along.max() < 1.08:
+                    group.add(k)
+        out.append(sorted(group))
     return out
+
+
+def _follow(raster: Raster, sk: _Stroke, reach: float = 9.0) -> list[tuple[int, int, int, int]]:
+    """Boxes of the faint continuation of a long coloured stroke beyond its two ends, where the pen was lifted."""
+    s = raster.px_per_pt
+    h, w = raster.rgb.shape[:2]
+    out = []
+    if sk.red + sk.other < 0.3:
+        return out
+    channel = sk.red >= sk.other
+    for e in (0, 1):
+        at, u = sk.ends[e].astype(np.float64), _heading(sk, sk.ends[e], s)
+        for _ in range(60):
+            r = reach * s
+            x0, y0, x1, y1 = (int(v) for v in (max(0, at[0] - r), max(0, at[1] - r), min(w, at[0] + r + 1), min(h, at[1] + r + 1)))
+            win = raster.rgb[y0:y1, x0:x1].astype(np.int16)
+            if win.size == 0:
+                break
+            faint = (win[..., 0] - win[..., 1:].max(2) if channel else win.max(2) - win.min(2)) > (8 if channel else 20)
+            faint = cv2.morphologyEx(faint.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            n, lab, st, _c = cv2.connectedComponentsWithStats(faint)
+            ys, xs = np.nonzero(np.isin(lab, [k for k in range(1, n) if st[k, 4] >= 12]))
+            v = np.column_stack([xs + x0, ys + y0]) - at
+            ahead = v @ u
+            k = (ahead > 1.0 * s) & (np.abs(u[0] * v[:, 1] - u[1] * v[:, 0]) < 0.35 * ahead + 0.5 * s) & (np.hypot(*v.T) <= r)
+            if k.sum() < 12:
+                break
+            far = v[k][np.argsort(ahead[k])[-max(6, int(k.sum()) // 5):]].mean(0)
+            if np.hypot(*far) < 1.5 * s:
+                break
+            p = v[k] + at
+            out.append((int(p[:, 0].min()), int(p[:, 1].min()), int(p[:, 0].max()) + 1, int(p[:, 1].max()) + 1))
+            at = at + far
+            u = 0.5 * u + 0.5 * far / np.hypot(*far)
+            u /= np.hypot(*u)
+    return out
+
+
+def _off_line(pts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+    """Distance of points from the straight line through the two ends."""
+    d, q = ends[1] - ends[0], pts - ends[0]
+    return np.abs(d[0] * q[:, 1] - d[1] * q[:, 0]) / max(1e-6, float(np.hypot(*d)))
 
 
 def _stamps(strokes: list[_Stroke], union: np.ndarray, s: float) -> list[list[int]]:
@@ -469,7 +602,7 @@ def _stamps(strokes: list[_Stroke], union: np.ndarray, s: float) -> list[list[in
     out = []
     for i, sk in enumerate(strokes):
         w, h = sk.size(s)
-        if min(w, h) < 40 or sk.red + sk.other > 0.5:
+        if min(w, h) < 40:
             continue
         x0, y0, x1, y1 = sk.box
         win = union[y0:y1, x0:x1]
@@ -477,7 +610,8 @@ def _stamps(strokes: list[_Stroke], union: np.ndarray, s: float) -> list[list[in
         cols = cv2.morphologyEx(win, cv2.MORPH_OPEN, np.ones((max(3, int(0.6 * (y1 - y0))), 1), np.uint8)).any(0)
         if rows.sum() >= 2 and cols.sum() >= 2:
             pad = 16 * s
-            out.append([k for k, o in enumerate(strokes) if o.red + o.other < 0.5 and max(_box_gap(o.box, sk.box)) <= pad and not (o.line and k != i)])
+            same = sk.red + sk.other > 0.5
+            out.append([k for k, o in enumerate(strokes) if (o.red + o.other > 0.5) == same and max(_box_gap(o.box, sk.box)) <= (0 if same else pad) and not (o.line and k != i)])
     return out
 
 
@@ -610,20 +744,33 @@ def _detect(raster: Raster, sheet: int, reg: Registration | None, expected: np.n
         red, other, chroma = empty, empty, empty
     else:
         red, other, chroma = _coloured(raster)
-    grey = _added(raster, expected, column, red | other, chroma) if expected is not None else empty
+    grey = _added(raster, expected, column, red | other, chroma) if expected is not None else empty if raster.bilevel else _pale(raster, red | other, chroma)
     inner = None
     if reg is not None:
         cw, ch = reg.clean_size
         poly = _affine(raster.from_canon, reg.map_points([[0, 0], [cw, 0], [cw, ch], [0, ch]])).round().astype(np.int32)
         inner = cv2.fillConvexPoly(np.zeros((h, w), np.uint8), poly, 1)
-    strokes = _strokes(raster, red, other, grey)
+    strokes = _mend(_strokes(raster, red, other, grey), s)
     words = _Print(chars)
     marks: list[Mark] = []
 
     taken: set[int] = set()
-    for i in _crossed_out(strokes, s, h):
-        taken.add(i)
-        marks.append(_crossed_mark(strokes[i], raster, column))
+    for group in _crossed_out(strokes, s, w, h):
+        taken.update(group)
+        for k in group:
+            more = _follow(raster, strokes[k]) if strokes[k].line else []
+            if more:
+                strokes[k].pieces = (strokes[k].pieces or [strokes[k].box]) + [_union_box(more[i: i + 8]) for i in range(0, len(more), 8)]
+                strokes[k].box = _union_box([strokes[k].box] + more)
+                for q, o in enumerate(strokes):  # crumbs that lie on the continuation
+                    c = ((o.box[0] + o.box[2]) / 2, (o.box[1] + o.box[3]) / 2)
+                    if q not in taken and o.red + o.other > 0.3 and max(o.size(s)) < 14 and any(b[0] <= c[0] <= b[2] and b[1] <= c[1] <= b[3] for b in more):
+                        taken.add(q)
+        m = _mark([strokes[k] for k in group], raster)
+        m.kind, m.confidence = "crossed_out", 0.9
+        long = max((strokes[k] for k in group), key=lambda k: k.length)
+        m.side = "left" if (long.box[0] + long.box[2]) / 2 < w / 2 else "right"
+        marks.append(m)
     for group in _stamps(strokes, red | other | grey, s):
         group = [k for k in group if k not in taken]
         if group:
@@ -657,15 +804,8 @@ def _mark(ks: list[_Stroke], raster: Raster) -> Mark:
     red, other = sum(k.area * k.red for k in ks) / area, sum(k.area * k.other for k in ks) / area
     grey = min(k.grey for k in ks)
     colour = "red" if red >= max(other, 0.15) else "other" if other >= 0.15 else "pencil" if grey > 70 and not raster.bilevel else "other"
-    parts = sorted((_to_rect(raster, k.box) for k in ks), key=lambda r: (r[1], r[0]))
+    parts = sorted((_to_rect(raster, b) for k in ks for b in (k.pieces or [k.box])), key=lambda r: (r[1], r[0]))
     return Mark(_to_rect(raster, _union_box([k.box for k in ks])), parts, colour)
-
-
-def _crossed_mark(sk: _Stroke, raster: Raster, column: np.ndarray) -> Mark:
-    m = _mark([sk], raster)
-    m.kind, m.confidence = "crossed_out", 0.9
-    m.side = "left" if (sk.box[0] + sk.box[2]) / 2 < raster.rgb.shape[1] / 2 else "right"
-    return m
 
 
 def _worth_reporting(m: Mark, ks: list[_Stroke], raster: Raster, inner: np.ndarray | None) -> bool:
@@ -689,7 +829,7 @@ def _worth_reporting(m: Mark, ks: list[_Stroke], raster: Raster, inner: np.ndarr
         m.confidence = 0.3
     else:
         m.confidence = 0.75
-    if raster.bilevel:
+    if raster.bilevel or inner is None:  # 1-bit scan, or no clean print to compare with
         m.confidence = round(m.confidence * 0.5, 2)
     return True
 
@@ -710,7 +850,7 @@ def _aim(m: Mark, ks: list[_Stroke], raster: Raster, reg: Registration | None, w
 
     for ln in lines:
         if ln.ring:
-            point_at(ln, ln.ends[1])
+            point_at(ln, ln.ends[0 if ln.target_ring else 1])
             continue
         inside = [bool(column[min(column.shape[0] - 1, int(e[1])), min(column.shape[1] - 1, int(e[0]))]) for e in ln.ends]
         if inside[0] != inside[1]:
