@@ -3,6 +3,10 @@ import { h, $, replace, debounce } from './dom.js';
 import { S, on, emit, visible, pool, itemBy, noteBy, isUnfinished, noteUnfinished } from './store.js';
 import { KIND, STATUS, NOTE_STATUS, POSITION, SIDE } from './labels.js';
 import { sample } from './overlay.js';
+import { showTerms } from './terms.js';
+import { keyButton } from './dom.js';
+
+const INK = { red: '赤字', pencil: '鉛筆', other: 'ほかの色' };
 
 let onOpen = () => {};
 const filters = () => (S.filters[S.mode] ||= {});
@@ -38,8 +42,10 @@ function renderFilters() {
       select('status', '状態', entries(notes ? NOTE_STATUS : STATUS)),
       !notes && !index && select('kind', '種別', Object.entries(KIND).filter(([k]) => k !== 'index' && k !== 'reply').map(([k, v]) => [k, v.label])),
       !notes && select('priority', '重要度', [['A', 'A'], ['B', 'B'], ['C', 'C']]),
+      notes && select('colour', '色', Object.entries(INK)), notes && select('kind', '形', [['remark', '書き込み'], ['tick', 'チェック印']]),
       select('side', '左右', [['left', '左'], ['right', '右']]), page,
-      !notes && select('position', '位置', entries(POSITION))));
+      !notes && select('position', '位置', entries(POSITION))),
+    index && keyButton('一覧と頁ごとの数', 'T', { class: 'btn', onclick: showTerms }));
 }
 
 function itemRow(i) {
@@ -48,7 +54,7 @@ function itemRow(i) {
   const term = i.kind === 'index' ? (i.decision.final && i.decision.final.term) || i.term || {} : null;
   return h('li', { role: 'option', 'aria-selected': current ? 'true' : 'false', class: `row st-${i.decision.status}${current ? ' is-current' : ''}`, dataset: { uid: i.uid }, title: `${st.label}・${KIND[i.kind].label}・${POSITION[i.position].label}` },
     h('span', { class: `mark m-${i.decision.needs_recheck ? 'recheck' : i.decision.status}`, text: st.mark, 'aria-label': st.label }),
-    h('div', { class: 'row-a' }, h('span', { class: 'row-id', text: i.id }),
+    h('div', { class: 'row-a' }, h('span', { class: 'row-id' }, i.id.startsWith(`${i.chapter}-`) ? [h('span', { class: 'pre', text: `${i.chapter}-` }), i.id.slice(i.chapter.length + 1)] : i.id),
       h('span', { class: `row-kind k-${i.kind}` }, sample(i.kind), h('span', { text: KIND[i.kind].label })),
       h('span', { class: 'row-page', text: i.printed ? `p.${i.printed}${SIDE[i.side] || ''}` : '頁未定' })),
     h('div', { class: 'row-b' }, h('span', { class: 'row-text' }, term ? [h('span', { text: term.head }), h('span', { class: 'dim', text: `　${term.reading || ''}` })]
@@ -60,7 +66,7 @@ function noteRow(n) {
   return h('li', { role: 'option', 'aria-selected': current ? 'true' : 'false', class: `row nst-${n.status}${current ? ' is-current' : ''}`, dataset: { uid: n.uid }, title: st.label },
     h('span', { class: `mark m-${n.status}`, text: st.mark, 'aria-label': st.label }),
     h('div', { class: 'row-a' }, h('span', { class: 'row-id', text: `朱${n.uid}` }),
-      h('span', { class: 'row-kind', text: n.origin === 'annotation' ? 'PDF注釈' : n.colour === 'pencil' ? '鉛筆' : '赤字' }),
+      h('span', { class: 'row-kind', text: n.origin === 'annotation' ? 'PDF注釈' : n.origin === 'manual' || n.origin === 'user' ? '手で追加' : `${INK[n.colour] || '書き込み'}${n.kind === 'tick' ? 'の印' : ''}` }),
       h('span', { class: 'row-page', text: `p.${n.printed || '—'}${SIDE[n.side] || ''}` })),
     h('div', { class: 'row-b' }, h('span', { class: 'row-text' }, n.transcription ? h('span', { text: n.transcription }) : n.contents ? h('span', { text: n.contents }) : h('span', { class: 'dim', text: n.near_text || '（近くに本文なし）' })),
     h('span', { class: 'row-flags' }, S.noteDrafts.has(n.uid) && h('b', { class: 'warn', text: '未送信' }), n.reply && h('b', { class: 'reply', text: '返信' }))));
@@ -80,6 +86,7 @@ export function renderList() {
 }
 export function scrollToCurrent() {
   const el = $('queue-list').querySelector('.is-current');
+  if (el) { el.id = 'row-now'; $('queue-list').setAttribute('aria-activedescendant', 'row-now'); } else $('queue-list').removeAttribute('aria-activedescendant');
   if (!el) return;
   const box = $('queue-list'), top = el.offsetTop - box.offsetTop, pad = el.offsetHeight * 2;
   if (top < box.scrollTop + pad) box.scrollTop = Math.max(0, top - pad);

@@ -37,9 +37,14 @@ export function s(tag, props, ...kids) {
 
 export const $ = (id) => document.getElementById(id);
 
+const label = (b) => b.id || `${b.getAttribute('aria-label') || ''}|${b.textContent.replace(/[0-9０-９]+/g, '')}`;
+/** New content for an element. A button or list that had the keyboard focus gets it back when it is still there. */
 export function replace(el, ...kids) {
+  const a = document.activeElement, had = a && a !== el && el.contains(a) && a.matches('button, select, summary, input[type=checkbox], input[type=radio]') ? [a.tagName, label(a)] : null;
   el.replaceChildren();
-  return append(el, kids);
+  append(el, kids);
+  if (had) [...el.querySelectorAll(had[0].toLowerCase())].find((b) => !b.disabled && label(b) === had[1])?.focus({ preventScroll: true });
+  return el;
 }
 
 /** A button that shows its key next to the label. */

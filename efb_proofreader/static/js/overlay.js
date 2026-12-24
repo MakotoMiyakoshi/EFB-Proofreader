@@ -36,6 +36,7 @@ export function drawItem(group, item, anchor, current) {
 
 export function drawNote(group, note, current) {
   const g = s('g', { class: `mk k-note nst-${note.status}${current ? ' is-current' : ''}` }, s('title', { text: `朱書き ${note.uid}` }));
+  if (current) for (const r of note.parts || []) g.append(box(r, 1, 'part'));
   if (note.rect) g.append(box(note.rect, 4));
   group.append(g);
 }

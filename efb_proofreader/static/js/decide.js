@@ -65,7 +65,7 @@ async function itemConflict(error, item, body, again) {
 function itemDone(item, { stay, message, action }) {
   return (r) => {
     typed.push({ uid: item.uid, draft: S.drafts.get(item.uid) || null });
-    S.drafts.delete(item.uid);
+    S.drafts.delete(item.uid); S.routes.delete(item.uid);
     putItem(r.item); emit('items');
     const now = r.item, unplaced = now.decision.status === 'accepted' && (now.blocked ? now.blocked.includes('position') : now.position !== 'verified');
     const reopened = !!message && item.decision.status === 'accepted' && now.decision.status !== 'accepted';
@@ -77,19 +77,27 @@ function itemDone(item, { stay, message, action }) {
 export async function decide(action) {
   const item = currentItem();
   if (!item || saver.busy || tooSoon()) return;
-  const draft = S.drafts.get(item.uid), final = finalOf(item), seen = seenNow(item);
+  const draft = S.drafts.get(item.uid), final = finalOf(item), seen = seenNow(item), route = action === 'accept' && S.routes.get(item.uid);
   if (action === 'accept') {
     if (W.jp.loading) { toast('紙面の表示を待っています。'); return; }
     if (item.kind === 'index' ? !(final.term.head || '').trim() : ['replace', 'insert', 'equation'].includes(item.kind) && !final.target.trim()) { toast(item.kind === 'index' ? '見出し語が空です。' : '確定文が空です。E で入力してください。', 'warn'); return; }
     if (item.kind === 'replace' && final.target === item.quote) { toast('確定文が現行と同じです。訂正が不要なら却下してください。', 'warn'); return; }
   }
   const already = RESULT[action] === item.decision.status;
-  if (already && !draft && !item.decision.needs_recheck && !(action === 'accept' && seen && item.position === 'proposed')) { toast(`${item.id} はすでに${STATUS[item.decision.status].label}です。`); return; }
+  if (already && !draft && !(route && route !== item.decision.route) && !item.decision.needs_recheck && !(action === 'accept' && seen && item.position === 'proposed')) { toast(`${item.id} はすでに${STATUS[item.decision.status].label}です。`); return; }
   const sendWith = (revision) => {
-    const body = { action, revision, ...(action === 'accept' || draft ? { final } : {}), ...(action === 'accept' && seen ? { seen } : {}) };
+    const body = { action, revision, ...(action === 'accept' || draft ? { final } : {}), ...(action === 'accept' && seen ? { seen } : {}), ...(route ? { route } : {}) };
     return run({ key: `item:${item.uid}`, label: `${item.id} の${STATUS[RESULT[action]].label}`, send: () => api.decide(item.uid, body), done: itemDone(item, { action, stay: already }), conflict: (e) => itemConflict(e, item, body, sendWith) });
   };
   await sendWith(item.decision.revision);
+}
+
+/** Change where an adopted item goes; it stays adopted. */
+export function setRoute(route) {
+  const item = currentItem();
+  if (!item || saver.busy) { renderPanel(); return; }
+  const sendWith = (revision) => run({ key: `item:${item.uid}`, label: `${item.id} の出し方`, send: () => api.decide(item.uid, { action: 'accept', revision, route }), done: itemDone(item, { stay: true, message: '保存しました' }), conflict: (e) => itemConflict(e, item, { action: 'accept', final: null }, sendWith) });
+  sendWith(item.decision.revision);
 }
 
 // ---- position ----------------------------------------------------------------------------------------------
@@ -121,7 +129,7 @@ const place = (sel) => ({ doc: sel.sha, sheet: sel.sheet, side: sel.side, ...(se
 // ---- new item ------------------------------------------------------------------------------------------------
 export async function create(d, accept) {
   if (saver.busy) return;
-  const body = { ch: S.ch, kind: d.kind, ...place(d.selection), ...(d.edge ? { edge: d.edge } : {}), target: d.target, reason: d.reason, priority: d.priority, ...(d.term ? { term: d.term } : {}), accept };
+  const body = { ch: S.ch, kind: d.kind, ...place(d.selection), ...(d.edge ? { edge: d.edge } : {}), target: d.target, reason: d.reason, priority: d.priority, ...(d.term ? { term: d.term } : {}), ...(d.tex ? { tex: d.tex } : {}), accept };
   await run({
     key: 'new', label: '新しい項目', send: () => api.createItem(body),
     done: (r) => {
@@ -130,6 +138,12 @@ export async function create(d, accept) {
       toast(`${r.item.id}（${KIND[r.item.kind].label}）を${r.item.decision.status === 'accepted' ? '採用で' : '未判定で'}登録しました。`);
     },
   });
+}
+
+/** A mark the detection has missed: the frame drawn by the user becomes one more entry of the list. */
+export async function createNote(sel) {
+  if (saver.busy) return;
+  await run({ key: 'new-note', label: '朱書きの追加', send: () => api.createNote({ ch: S.ch, sheet: sel.sheet, side: sel.side, rect: sel.rect }).then((note) => ({ note })), done: (r) => { putNote(r.note); W.jp.select(null); emit('items'); emit('goto', { mode: 'notes', uid: r.note.uid, still: true }); toast(`朱${r.note.uid} を加えました。`); } });
 }
 
 // ---- editor marks ----------------------------------------------------------------------------------------------

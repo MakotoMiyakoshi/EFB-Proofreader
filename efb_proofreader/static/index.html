@@ -6,6 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>EFB Proofreader</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/math.css">
 <link rel="stylesheet" href="/static/app.css">
 <script type="module" src="/static/js/main.js"></script>
 </head>
@@ -22,7 +23,7 @@
   <section id="queue" aria-label="一覧">
     <div id="queue-filters"></div>
     <div id="queue-count"></div>
-    <ol id="queue-list" role="listbox" aria-label="項目"></ol>
+    <ol id="queue-list" role="listbox" tabindex="0" aria-label="項目"></ol>
   </section>
   <div id="split-q" class="split" role="separator" aria-orientation="vertical" aria-label="一覧の幅" tabindex="0"></div>
   <section id="jp" class="pane" aria-label="和文の紙面">
@@ -45,5 +46,6 @@
   </section>
 </main>
 <main id="page" hidden></main>
+<p id="page-toast" role="status" aria-live="polite"></p>
 </body>
 </html>

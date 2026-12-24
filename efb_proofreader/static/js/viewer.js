@@ -316,6 +316,31 @@ export class Viewer {
     this.opts.onSelect?.(this.selection, true);
   }
 
+  /** Selecting without a mouse: start at the current item or the first visible character, then move by character or line. */
+  startKeys(rect) {
+    const t = this.text, p = this.painted;
+    if (!t || !t.chars.length) return false;
+    const side = p.side === 'single' ? 'single' : p.side || this.sideAt(this.toPt({ clientX: this.root.getBoundingClientRect().left + this.root.clientWidth / 2, clientY: 0 })[0]);
+    const own = t.lines.filter((l) => l.to > l.from && SELECTABLE.has(l.role || 'body')), mine = own.filter((l) => l.side === side), lines = mine.length ? mine : own;
+    let at = null;
+    if (rect) for (const l of lines) for (let i = l.from; i < l.to && at === null; i += 1) { const c = t.chars[i], x = (c[1] + c[3]) / 2, y = (c[2] + c[4]) / 2; if (x >= rect[0] - 1 && x <= rect[2] + 1 && y >= rect[1] - 1 && y <= rect[3] + 1) at = [l, i]; }
+    if (!at) { const l = lines.find((q) => this.shows(q.rect)) || lines[0]; if (!l) return false; at = [l, l.from]; }
+    this.selectRange(at[0].side, at[1], at[1] + 1);
+    if (this.selection) this.selection.byKey = true;
+    return true;
+  }
+  moveKeys(dx, dy) {
+    const sel = this.selection, t = this.text;
+    if (!sel || sel.type !== 'text' || !t) return;
+    const own = t.lines.filter((l) => l.side === sel.side && l.to > l.from && SELECTABLE.has(l.role || 'body'));
+    let n = own.findIndex((l) => sel.from >= l.from && sel.from < l.to), at = sel.from;
+    if (n < 0) return;
+    if (dx) { at += dx; if (at < own[n].from) { if (!n) return; at = own[n - 1].to - 1; } else if (at >= own[n].to) { if (n === own.length - 1) return; at = own[n + 1].from; } }
+    if (dy) { n += dy; if (n < 0 || n >= own.length) return; const c = t.chars[sel.from], x = (c[1] + c[3]) / 2; at = own[n].from; for (let i = own[n].from; i < own[n].to; i += 1) if (Math.abs((t.chars[i][1] + t.chars[i][3]) / 2 - x) < Math.abs((t.chars[at][1] + t.chars[at][3]) / 2 - x)) at = i; }
+    this.selectRange(sel.side, at, at + 1);
+    if (this.selection) this.selection.byKey = true;
+  }
+
   select(selection) {
     const had = this.selection;
     this.selection = selection;

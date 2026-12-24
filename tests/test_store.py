@@ -222,12 +222,23 @@ def test_marks_keep_the_users_work_when_detected_again(store):
     a, b = store.notes("ch01")
     store.set_note(a["uid"], 0, status="needs_reply", transcription="読み")
     assert store.put_marks("ch01", MARKED, [m([1, 1, 11, 11]), m([200, 200, 210, 210])]) == {"added": 1, "kept": 1, "hidden": 1}
+    assert store.put_marks("ch01", MARKED, [{**m([5, 5, 9, 9]), "sheet": 2}], {2}) == {"added": 1, "kept": 0, "hidden": 0}  # sheet 1 was not looked at
     notes = store.notes("ch01")
     assert notes[0]["uid"] == a["uid"] and notes[0]["transcription"] == "読み" and notes[0]["rect"] == [0, 0, 10, 10] and b["uid"] not in [n["uid"] for n in notes]
     with pytest.raises(StoreError):
         store.set_note(a["uid"], 1, status="replied")
     store.set_note(a["uid"], 1, status="replied", reply="承知しました")
     assert store.undo()["note"]["status"] == "needs_reply"
+
+
+def test_another_partner_drops_the_measurements_of_the_former_one(store):
+    store.set_sheet_pair(MARKED, CLEAN, 1, 1)
+    with store.tx() as c:
+        c.execute("UPDATE sheet_maps SET metrics='{\"ok\": true}'")
+    store.set_sheet_pair(MARKED, CLEAN, 1, 1)
+    assert store.sheet_maps(MARKED, CLEAN)[1]["metrics"]["ok"]
+    store.set_sheet_pair(MARKED, CLEAN, 1, 2)
+    assert store.sheet_maps(MARKED, CLEAN)[1]["metrics"] == {}
 
 
 def test_created_ids_are_unique_and_counts_add_up(store):

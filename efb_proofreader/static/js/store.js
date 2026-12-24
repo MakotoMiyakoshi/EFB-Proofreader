@@ -8,6 +8,7 @@ export const S = {
   filters: { proof: {}, notes: {}, index: {} }, view: {},
   drafts: new Map(),     // uid -> {target, term}: typed but not saved
   noteDrafts: new Map(), // uid -> {transcription, reply}
+  routes: new Map(),     // uid -> where an undecided item shall go when it is adopted
 };
 
 const bus = new Map();
@@ -76,6 +77,7 @@ export function matches(x, f, mode) {
   if (f.open && !(isNote ? noteUnfinished(x) : isUnfinished(x))) return false;
   if (f.status && (isNote ? x.status : x.decision.status) !== f.status) return false;
   if (f.kind && x.kind !== f.kind) return false;
+  if (f.colour && x.colour !== f.colour) return false;
   if (f.priority && x.priority !== f.priority) return false;
   if (f.position && x.position !== f.position) return false;
   if (f.side && x.side !== f.side) return false;
@@ -84,7 +86,7 @@ export function matches(x, f, mode) {
 }
 
 export function pool(mode = S.mode) {
-  if (mode === 'notes') return S.notes;
+  if (mode === 'notes') return S.notes.filter((n) => n.kind !== 'stamp' && n.kind !== 'crossed_out'); // the same ones the server counts
   return S.items.filter((i) => (mode === 'index') === (i.kind === 'index'));
 }
 export const visible = (mode = S.mode) => pool(mode).filter((x) => matches(x, S.filters[mode] || {}, mode));
@@ -108,6 +110,6 @@ export function neighbour(uid, step, mode = S.mode) {
 
 export async function loadChapter(ch) {
   const [chapter, items, notes, segments] = await Promise.all([api.chapter(ch), api.items(ch), api.notes(ch), api.segments(ch).catch(() => [])]);
-  S.ch = ch; S.chapter = chapter; S.segments = segments; S.drafts.clear(); S.noteDrafts.clear();
+  S.ch = ch; S.chapter = chapter; S.segments = segments; S.drafts.clear(); S.noteDrafts.clear(); S.routes.clear();
   setItems(items); setNotes(notes);
 }

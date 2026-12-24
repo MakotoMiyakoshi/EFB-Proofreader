@@ -48,7 +48,7 @@ export function renderNotePanel() {
   if (!n) { replace($('panel'), h('div', { class: 'empty' }, h('p', { text: '朱書きを選ぶと、ここに拡大と返信欄が出ます。' }))); renderNoteActions(); return; }
   const cut = h('div', { class: 'crop' }), t = typed(n);
   replace($('panel'),
-    h('header', { class: 'p-head' }, h('h2', { text: `朱${n.uid}` }), h('span', { class: `chip c-${n.status}`, text: NOTE_STATUS[n.status].label }), h('span', { class: 'dim', text: n.origin === 'annotation' ? 'PDF注釈（読み取り専用）' : '手書き（読み取り専用）' })),
+    h('header', { class: 'p-head' }, h('h2', { text: `朱${n.uid}` }), h('span', { class: `chip c-${n.status}`, text: NOTE_STATUS[n.status].label }), h('span', { class: 'dim', text: (n.confidence ?? 1) < 0.5 ? '検出が不確かです' : n.origin === 'annotation' ? 'PDF注釈（読み取り専用）' : '手書き（読み取り専用）' })),
     h('p', { class: 'where', text: [`印刷頁 ${n.printed || '不明'}`, `PDF面 ${n.sheet}`, SIDE[n.side], n.author].filter(Boolean).join('　') }),
     cut,
     h('div', { class: 'p-grid' },

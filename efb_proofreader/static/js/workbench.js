@@ -185,7 +185,7 @@ function drawJp(group, painted) {
   if (S.mode === 'notes') {
     if (doc !== 'marked') return;
     const current = currentNote();
-    for (const n of S.notes) if (n.sheet === painted.sheet && n !== current && W.overlay) drawNote(group, n, false);
+    for (const n of pool()) if (n.sheet === painted.sheet && n !== current && W.overlay) drawNote(group, n, false);
     if (current && current.sheet === painted.sheet) drawNote(group, current, true);
     return;
   }
@@ -286,7 +286,7 @@ function renderEnBar() {
 export function initWorkbench({ onSelect }) {
   W.jp = new Viewer($('jp-view'), {
     name: 'jp', selectable: true, draw: drawJp, onPick: pickJp, onSelect, onFlip: flip,
-    onPainted: () => { renderJpBar(); emit('painted'); }, onText: () => { W.jp.redraw(); renderJpBar(); },
+    onPainted: () => { renderJpBar(); emit('painted'); }, onText: () => { W.jp.redraw(); renderJpBar(); emit('text'); },
     onView: () => { if (jpZoom) { jpZoom.textContent = pct(W.jp); renderJpBarState(); } remember(); emit('moved'); },
   });
   W.en = new Viewer($('en-view'), {

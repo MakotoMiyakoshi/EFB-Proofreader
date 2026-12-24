@@ -4,6 +4,9 @@ import { S, on, emit, itemBy, currentItem } from './store.js';
 import { KIND, STATUS, POSITION, PRIORITY, SIDE, dateTime } from './labels.js';
 import { diffChars } from './diff.js';
 import { sample } from './overlay.js';
+import { termRows, fillOccurrences, knownTerm } from './terms.js';
+import { mathPreview } from './mathview.js';
+import { showHistory } from './history.js';
 
 let act = {};
 let form = null; // {selection, kind, resolve...} while a new item is being written
@@ -73,6 +76,19 @@ function positionLine(item) {
     (item.position === 'proposed' || item.position === 'stale') && item.anchors && item.anchors.marked && keyButton('位置を確認', 'V', { class: 'mini', onclick: () => act.verify() }));
 }
 
+const ROUTES = [['both', 'PDFの注釈と別紙'], ['pdf', 'PDFの注釈だけ'], ['word', '別紙だけ']];
+function routeSelect(item) {
+  const el = h('select', { id: 'route', 'aria-label': '出し方', onchange: () => { if (item.decision.status === 'accepted') act.route(el.value); else S.routes.set(item.uid, el.value); } }, ROUTES.map(([v, l]) => h('option', { value: v, text: l })));
+  el.value = S.routes.get(item.uid) || item.decision.route || 'both';
+  return el;
+}
+/** TeX is optional: the instruction in words is what the printer follows. */
+function texField(id, value, onInput) {
+  const box = h('div', { class: 'math', 'aria-live': 'off' }), show = mathPreview(box);
+  show(value || '');
+  return [textField(id, value || '', (v) => { show(v); onInput(v); }, { 'aria-label': '数式（TeX）', class: 'tex' }), box];
+}
+
 export function renderPanel() {
   if (S.mode === 'notes') return;
   if (form) { renderForm(); return; }
@@ -100,18 +116,22 @@ export function renderPanel() {
     h('header', { class: 'p-head' },
       h('h2', { text: item.id }), h('span', { class: `kind k-${item.kind}` }, sample(item.kind), h('span', { text: KIND[item.kind].label })),
       chip(d.needs_recheck ? '再確認が必要' : STATUS[d.status].label, `c-${d.needs_recheck ? 'recheck' : d.status}`), d.edited && chip('修正あり'), item.priority && h('span', { class: 'dim', text: `重要度 ${PRIORITY[item.priority] || item.priority}` }),
-      d.updated_at && h('span', { class: 'dim right', text: dateTime(d.updated_at) })),
-    h('p', { class: 'where', text: where(item) }),
+      ),
+    h('p', { class: 'where' }, h('span', { text: where(item) }), h('button', { type: 'button', class: 'link right', id: 'history', text: d.updated_at ? `履歴（${dateTime(d.updated_at)}）` : '履歴', onclick: () => showHistory(item) })),
     positionLine(item),
     (item.flags || []).map((f) => { const [k, v] = f.split(':'), o = k === 'duplicate' && S.items.find((i) => i.id === v); return h('p', { class: 'warnline' }, k === 'duplicate' ? `同じ箇所に ${v} があります。` : FLAG[k] || f, o && h('button', { type: 'button', class: 'link', text: `${v} を開く`, onclick: () => emit('open', o.uid) })); }),
     h('div', { class: 'p-grid' },
       h('div', { class: 'p-col' },
-        item.english ? row('原文', h('p', { class: 'en', lang: 'en', text: item.english })) : row('原文', h('p', { class: 'dim', text: index ? '—' : '引用は登録されていません。右上の原著を参照してください。' })),
+        index && !item.english ? null : item.english ? row('原文', h('p', { class: 'en', lang: 'en', text: item.english })) : row('原文', h('p', { class: 'dim', text: index ? '—' : '引用は登録されていません。原著の紙面で確かめてください。' })),
         !index && changeView(item, final), index && row('紙面', h('p', { class: 'jp' }, h('span', { class: 'ctx', text: item.before }), h('mark', { text: item.quote }), h('span', { class: 'ctx', text: item.after })))),
       h('div', { class: 'p-col' },
         row(index ? '見出し' : item.kind === 'query' ? '照会文' : item.kind === 'equation' ? '訂正の指示' : '確定文', [input, h('div', { class: 'under' }, state, h('button', { type: 'button', id: 'restore', class: 'link', text: '原案に戻す', onclick: () => { setDraft(item, { ...finalOf(item), ...original(item) }); renderPanel(); } }))], 'f-final'),
+        item.kind === 'equation' && row('数式（TeX）', texField('tex', final.tex, (v) => { setDraft(item, { ...finalOf(item), tex: v }); refresh(); })),
+        index && termRows(item, row),
+        row('出し方', routeSelect(item)),
         item.reason && row('根拠', [h('p', { class: 'reason', text: item.reason }), h('p', { class: 'dim small', text: '内部用。提出文には出ません。' })]))));
   refresh();
+  if (index) fillOccurrences();
   if (dirty) state.classList.add('warn');
 }
 
@@ -132,7 +152,7 @@ export function focusEditor() { const el = S.mode === 'index' ? $('term-head') :
 // ---- new item -----------------------------------------------------------------------------------------
 export const formOpen = () => !!form;
 export function openForm(selection, kind, edge) {
-  form = { selection, kind, edge, target: kind === 'replace' ? selection.quote : '', reason: '', priority: kind === 'query' ? 'B' : 'C', term: { head: selection.quote, reading: '', en: '', aliases: [], parent: '' }, route: 'both' };
+  form = { selection, kind, edge, target: kind === 'replace' ? selection.quote : '', reason: '', priority: kind === 'query' ? 'B' : 'C', tex: '', term: (kind === 'index' && knownTerm(selection.quote)) || { head: selection.quote, reading: '', en: '', aliases: [], parent: '' } };
   renderPanel();
   renderActions();
   const el = $('new-target') || $('new-reading') || $('new-reason');
@@ -148,7 +168,7 @@ function renderForm() {
     if (f.kind !== 'delete' && !index && !f.target.trim()) { $('new-error').textContent = `${wording}を入力してください。`; $('new-target').focus(); return; }
     if (f.kind === 'replace' && f.target === sel.quote) { $('new-error').textContent = '現行と同じ文です。'; $('new-target').focus(); return; }
     if (index && !f.term.head.trim()) { $('new-error').textContent = '見出し語を入力してください。'; return; }
-    act.create({ kind: f.kind, edge: f.kind === 'insert' ? f.edge : null, target: f.kind === 'delete' || index ? '' : f.target, reason: f.reason, priority: f.priority, term: index ? f.term : null, selection: sel }, accept);
+    act.create({ kind: f.kind, edge: f.kind === 'insert' ? f.edge : null, target: f.kind === 'delete' || index ? '' : f.target, reason: f.reason, priority: f.priority, tex: f.kind === 'equation' ? f.tex : null, term: index ? f.term : null, selection: sel }, accept);
   };
   const priority = h('select', { id: 'new-priority', onchange: () => { f.priority = priority.value; } }, Object.entries(PRIORITY).map(([v, l]) => h('option', { value: v, text: l })));
   priority.value = f.priority;
@@ -157,6 +177,7 @@ function renderForm() {
     h('p', { class: 'where', text: [`印刷頁 ${sel.printed || '不明'}`, `PDF面 ${sel.sheet}`, SIDE[sel.side], sel.line_no && `${sel.line_no}行`].filter(Boolean).join('　') }),
     row('紙面', h('p', { class: 'jp' }, h('span', { class: 'ctx', text: sel.before }), f.kind === 'insert' && f.edge === 'before' && h('span', { class: 'here', text: '∧' }), sel.quote ? h('mark', { text: sel.quote }) : h('span', { class: 'ctx', text: '（矩形で囲んだ箇所）' }), f.kind === 'insert' && f.edge === 'after' && h('span', { class: 'here', text: '∧' }), h('span', { class: 'ctx', text: sel.after }))),
     wording && row(wording, textField('new-target', f.target, (v) => { f.target = v; })),
+    f.kind === 'equation' && row('数式（TeX）', texField('new-tex', f.tex, (v) => { f.tex = v; })),
     index && row('見出し', termFields('new', () => f.term, (t) => { f.term = t; })),
     row('根拠（内部用）', textField('new-reason', f.reason, (v) => { f.reason = v; }, { rows: '1' })),
     row('重要度', priority),
@@ -177,5 +198,6 @@ export function initPanel(actions) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); }
     if (e.key === 'Enter' && e.ctrlKey && !e.repeat) { e.preventDefault(); e.stopPropagation(); e.target.blur(); act.accept(); }
   });
+  on('text', fillOccurrences); on('painted', fillOccurrences);
   on('current', renderPanel); on('mode', renderPanel); on('items', () => { if (!$('panel').contains(document.activeElement) || !document.activeElement.matches('input, textarea')) renderPanel(); });
 }

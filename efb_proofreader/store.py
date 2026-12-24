@@ -387,6 +387,8 @@ class Store:
             c.execute("INSERT INTO sheet_maps(marked_sha, marked_sheet, clean_sha, clean_sheet, state, updated_at) VALUES(?,?,?,?,?,?) "
                       "ON CONFLICT(marked_sha, clean_sha, marked_sheet) DO UPDATE SET clean_sheet=excluded.clean_sheet, state=excluded.state, updated_at=excluded.updated_at",
                       (marked, marked_sheet, clean, clean_sheet, state, now()))
+            if not r or r["clean_sheet"] != clean_sheet:  # the measurements belong to the former pair
+                c.execute("UPDATE sheet_maps SET metrics='{}', reason='' WHERE marked_sha=? AND clean_sha=? AND marked_sheet=?", (marked, clean, marked_sheet))
             self._event(c, "sheet_map", None, "set", dict(r) if r else None, {"marked_sheet": marked_sheet, "clean_sheet": clean_sheet, "state": state}, actor)
 
     def sheet_maps(self, marked: str, clean: str) -> dict[int, dict]:
@@ -669,14 +671,14 @@ class Store:
 
     # ---- editor marks -----------------------------------------------------------------------
 
-    def put_marks(self, ch: str, sha: str, marks: list[dict], actor: str = "app") -> dict:
-        """Result of (re-)detection. Marks the user has worked on are never removed or moved."""
+    def put_marks(self, ch: str, sha: str, marks: list[dict], sheets: set[int] | None = None, actor: str = "app") -> dict:
+        """Result of (re-)detection, for all sheets or only those named. Marks the user has worked on are never removed or moved."""
         added = kept = hidden = 0
         with self.tx() as c:
             old = [dict(r) for r in c.execute("SELECT * FROM notes WHERE document_sha=? AND origin<>'user'", (sha,))]
             for o in old:
                 o["rect"] = json.loads(o["rect"])
-            free = {o["uid"]: o for o in old}
+            free = {o["uid"]: o for o in old if sheets is None or o["sheet"] in sheets}
             for m in marks:
                 best = max((o for o in free.values() if o["sheet"] == m["sheet"]), key=lambda o: _iou(o["rect"], m["rect"]), default=None)
                 if best is not None and _iou(best["rect"], m["rect"]) >= 0.5:

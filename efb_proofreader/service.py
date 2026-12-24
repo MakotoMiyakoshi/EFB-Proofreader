@@ -331,9 +331,15 @@ class Service:
                 calls.append((self.copy_of(marked), ms, self.copy_of(clean) if clean and cs else None, cs, str(reg) if reg and reg.exists() else None,
                               str(self.text_path(clean, cs)) if clean and cs and self.text_path(clean, cs).exists() else None, str(out)))
         rows: list[dict] = []
-        failed = self._run(job, "朱書きを探しています", "marks", calls, lambda a, r: rows.extend(r))
+        read: set[int] = set()  # a sheet that could not be read keeps the marks it had
+
+        def got(a, r) -> None:
+            read.add(a[1])
+            rows.extend(r)
+
+        failed = self._run(job, "朱書きを探しています", "marks", calls, got)
         if calls:
-            self.store.put_marks(ch, marked, self._with_leaf(marked, rows))
+            self.store.put_marks(ch, marked, self._with_leaf(marked, rows), read)
             if not failed:
                 write_atomic(marker, b"1")
         return failed

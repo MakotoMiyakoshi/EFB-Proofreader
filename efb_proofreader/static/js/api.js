@@ -59,6 +59,9 @@ export const api = {
   position: (body) => post('/api/position', body),
   history: (uid) => get(`/api/items/${uid}/history`).then((r) => r.events),
   math: (tex) => post('/api/math', { tex }).then((r) => r.mathml),
+  sheetMap: (body) => post('/api/sheet-map', body).then((r) => r.job),
+  leaf: (body) => post('/api/leaf', body),
+  createNote: (body) => post('/api/notes', body).then((r) => r.note),
   job: (id) => get(`/api/jobs/${enc(id)}`).then((r) => r.job),
   // The bytes go out untouched, so that the server can name the line where an encoding is wrong.
   importPreview: (file) => post(`/api/import/preview?name=${enc(file.name)}`, file, { raw: true, timeout: 60000 }),
