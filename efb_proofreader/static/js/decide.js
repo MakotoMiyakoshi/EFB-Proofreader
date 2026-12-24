@@ -118,7 +118,7 @@ export async function placeHere() {
   const item = currentItem(), sel = W.jp.selection;
   if (!item || saver.busy) return;
   if (!sel) { toast('先に、紙面で箇所を選んでください（文字をなぞるか、Shift+ドラッグで囲む）。', 'warn'); return; }
-  if (sel.type === 'text' && item.quote && sel.quote !== item.quote) {
+  if (sel.type === 'text' && item.quote && !sel.quote.includes('〓') && sel.quote !== item.quote) {
     const ok = await dialog({ title: `${item.id} の位置`, body: [h('p', { text: '選んだ文字が、項目の現行の文字と違います。' }), h('div', { class: 'two' }, version('現行', '', item.quote, ''), version('選んだ文字', '', sel.quote, ''))], actions: [{ label: 'やめる', value: false }, { label: 'この位置にする', value: true, primary: true }] });
     if (!ok) return;
   }
@@ -129,7 +129,7 @@ const place = (sel) => ({ doc: sel.sha, sheet: sel.sheet, side: sel.side, ...(se
 // ---- new item ------------------------------------------------------------------------------------------------
 export async function create(d, accept) {
   if (saver.busy) return;
-  const body = { request: crypto.randomUUID(), ch: S.ch, kind: d.kind, ...place(d.selection), ...(d.edge ? { edge: d.edge } : {}), target: d.target, reason: d.reason, priority: d.priority, ...(d.term ? { term: d.term } : {}), ...(d.tex ? { tex: d.tex } : {}), accept };
+  const body = { request: crypto.randomUUID(), ch: S.ch, kind: d.kind, ...place(d.selection), ...(d.quote ? { quote: d.quote } : {}), ...(d.edge ? { edge: d.edge } : {}), target: d.target, reason: d.reason, priority: d.priority, ...(d.term ? { term: d.term } : {}), ...(d.tex ? { tex: d.tex } : {}), accept };
   await run({
     key: 'new', label: '新しい項目', send: () => api.createItem(body),
     done: (r) => {

@@ -152,10 +152,11 @@ export function focusEditor() { const el = S.mode === 'index' ? $('term-head') :
 // ---- new item -----------------------------------------------------------------------------------------
 export const formOpen = () => !!form;
 export function openForm(selection, kind, edge) {
-  form = { selection, kind, edge, target: kind === 'replace' ? selection.quote : '', reason: '', priority: kind === 'query' ? 'B' : 'C', tex: '', term: (kind === 'index' && knownTerm(selection.quote)) || { head: selection.quote, reading: '', en: '', aliases: [], parent: '' } };
+  if (selection.quote.includes('〓')) selection = { ...selection, quote: '', before: '', after: '', image: true };
+  form = { quote: '', selection, kind, edge, target: kind === 'replace' ? selection.quote : '', reason: '', priority: kind === 'query' ? 'B' : 'C', tex: '', term: (kind === 'index' && knownTerm(selection.quote)) || { head: selection.quote, reading: '', en: '', aliases: [], parent: '' } };
   renderPanel();
   renderActions();
-  const el = $('new-target') || $('new-reading') || $('new-reason');
+  const el = $('new-quote') || $('new-target') || $('new-reading') || $('new-reason');
   if (el) { el.focus(); if (kind === 'replace') el.select(); }
 }
 export function closeForm() { if (!form) return; form = null; renderPanel(); renderActions(); }
@@ -164,18 +165,21 @@ function renderForm() {
   const f = form, sel = f.selection, index = f.kind === 'index';
   const title = { replace: '置換', delete: '削除', insert: f.edge === 'before' ? '前に挿入' : '後に挿入', equation: '数式の訂正', query: '照会', index: '索引語' }[f.kind];
   const wording = { replace: '訂正文', insert: '挿入する文', equation: '訂正の指示', query: '照会文' }[f.kind];
+  const typed = sel.image && (f.kind === 'insert' ? '目印の文字' : f.kind !== 'query' && '現行の文'); // a sheet that is only an image
   const submit = (accept) => {
     if (f.kind !== 'delete' && !index && !f.target.trim()) { $('new-error').textContent = `${wording}を入力してください。`; $('new-target').focus(); return; }
-    if (f.kind === 'replace' && f.target === sel.quote) { $('new-error').textContent = '現行と同じ文です。'; $('new-target').focus(); return; }
+    if (typed && !f.quote.trim()) { $('new-error').textContent = '紙面の文を「' + typed + '」に入力してください。'; $('new-quote').focus(); return; }
+    if (f.kind === 'replace' && f.target === (typed ? f.quote.trim() : sel.quote)) { $('new-error').textContent = '現行と同じ文です。'; $('new-target').focus(); return; }
     if (index && !f.term.head.trim()) { $('new-error').textContent = '見出し語を入力してください。'; return; }
-    act.create({ kind: f.kind, edge: f.kind === 'insert' ? f.edge : null, target: f.kind === 'delete' || index ? '' : f.target, reason: f.reason, priority: f.priority, tex: f.kind === 'equation' ? f.tex : null, term: index ? f.term : null, selection: sel }, accept);
+    act.create({ quote: typed ? f.quote.trim() : '', kind: f.kind, edge: f.kind === 'insert' ? f.edge : null, target: f.kind === 'delete' || index ? '' : f.target, reason: f.reason, priority: f.priority, tex: f.kind === 'equation' ? f.tex : null, term: index ? f.term : null, selection: sel }, accept);
   };
   const priority = h('select', { id: 'new-priority', onchange: () => { f.priority = priority.value; } }, Object.entries(PRIORITY).map(([v, l]) => h('option', { value: v, text: l })));
   priority.value = f.priority;
   const el = h('form', { class: 'new', autocomplete: 'off', onsubmit: (e) => { e.preventDefault(); submit(true); } },
     h('header', { class: 'p-head' }, h('h2', { text: `新しい項目：${title}` }), sample(f.kind)),
     h('p', { class: 'where', text: [`印刷頁 ${sel.printed || '不明'}`, `PDF面 ${sel.sheet}`, SIDE[sel.side], sel.line_no && `${sel.line_no}行`].filter(Boolean).join('　') }),
-    row('紙面', h('p', { class: 'jp' }, h('span', { class: 'ctx', text: sel.before }), f.kind === 'insert' && f.edge === 'before' && h('span', { class: 'here', text: '∧' }), sel.quote ? h('mark', { text: sel.quote }) : h('span', { class: 'ctx', text: '（矩形で囲んだ箇所）' }), f.kind === 'insert' && f.edge === 'after' && h('span', { class: 'here', text: '∧' }), h('span', { class: 'ctx', text: sel.after }))),
+    row('紙面', h('p', { class: 'jp' }, h('span', { class: 'ctx', text: sel.before }), f.kind === 'insert' && f.edge === 'before' && h('span', { class: 'here', text: '∧' }), sel.quote ? h('mark', { text: sel.quote }) : h('span', { class: 'ctx', text: sel.image ? '（紙面の画像で選んだ箇所）' : '（矩形で囲んだ箇所）' }), f.kind === 'insert' && f.edge === 'after' && h('span', { class: 'here', text: '∧' }), h('span', { class: 'ctx', text: sel.after }))),
+    typed && row(typed, [textField('new-quote', f.quote, (v) => { f.quote = v; }), h('p', { class: 'dim small', text: '画像から文字は読み取れないため、紙面の表記のまま入力します。' })]),
     wording && row(wording, textField('new-target', f.target, (v) => { f.target = v; })),
     f.kind === 'equation' && row('数式（TeX）', texField('new-tex', f.tex, (v) => { f.tex = v; })),
     index && row('見出し', termFields('new', () => f.term, (t) => { f.term = t; })),

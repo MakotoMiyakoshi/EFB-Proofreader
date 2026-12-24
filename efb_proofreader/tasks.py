@@ -203,6 +203,13 @@ def marks(marked: str, marked_sheet: int, clean: str | None, clean_sheet: int | 
     return rows
 
 
+def shapes(path: str, sheet: int, leaves: list[dict], out: str) -> str:
+    """Where the letters of a scan without text stand."""
+    from . import ink
+    _dump(out, ink.printed_shapes(path, sheet, leaves).to_json())
+    return out
+
+
 def middle_page(path: str, sheet: int) -> list[float] | None:
     from . import ink
     span = ink.middle_page(path, sheet)
@@ -384,6 +391,12 @@ def place_from_selection(doc: str, sheet: int, side: str, rng: list[int] | None,
     reg = reg if reg is not None and reg.ok else None
     leaves = ctx.get("leaves") or {}
     if rng is not None:
+        shape = (ctx.get("shapes") or {}).get(sheet) if doc == "marked" else None
+        if cs is None and shape:  # places are known, the wording is typed by the user
+            sel = from_range(shape, rng[0], rng[1])
+            return {"anchors": [{"doc": "marked", "document_sha": ctx["marked_sha"], "method": "manual", "status": "verified", "score": 1.0, "caret": caret_of(sel["quads"], edge) if edge else None,
+                                 "evidence": {"by": "selection", "on": "image"}, **{k: sel[k] for k in ("sheet", "side", "printed", "line_no", "quads", "rect")}}],
+                    "quote": "", "before": "", "after": "", "side": sel["side"], "printed": sel["printed"]}
         if cs is None:
             raise ValueError("この面には文字情報がありません。矩形で指定してください。")
         sel = from_range(ctx["text_by_sheet"][cs], rng[0], rng[1])

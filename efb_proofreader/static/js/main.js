@@ -163,11 +163,13 @@ async function refreshState() { try { S.state = await api.state(); } catch (e) {
 
 // ---- selection bar ----------------------------------------------------------------------------------------------
 const MAKE = [['置換', 'replace'], ['削除', 'delete'], ['前に挿入', 'insert', 'before'], ['後に挿入', 'insert', 'after'], ['数式', 'equation'], ['照会', 'query'], ['索引', 'index'], ['朱書きに加える', 'note']];
+const isImage = (sel) => sel.type === 'text' && sel.quote.includes('〓'); // letters whose identity is not known
 const forRect = (kind) => kind === 'equation' || kind === 'query' || kind === 'note', canNote = (sel) => S.mode === 'notes' && sel.type === 'rect' && sel.sha === S.chapter.marked.sha;
 function makeFrom(i) {
   const sel = W.jp.selection, [, kind, edge] = MAKE[i] || [];
   if (!sel || !kind) return;
   if (sel.type === 'rect' && !forRect(kind)) { toast('矩形からは「数式」か「照会」を作れます。文字の訂正は、文字をなぞって選んでください。', 'warn'); return; }
+  if (kind === 'index' && isImage(sel)) { toast('この面は画像だけなので、索引語は作れません。', 'warn'); return; }
   if (kind === 'note') { if (canNote(sel)) { $('selbar').hidden = true; createNote(sel); } return; }
   $('selbar').hidden = true;
   if (narrow.matches) setPane('decision');
@@ -176,9 +178,9 @@ function makeFrom(i) {
 function onSelect(sel) {
   const bar = $('selbar');
   if (!sel || formOpen()) { bar.hidden = true; return; }
-  const item = currentItem(), rect = sel.type === 'rect';
-  replace(bar, h('span', { class: 'sel-quote', text: rect ? '矩形' : `${sel.quote.length > 24 ? `${sel.quote.slice(0, 22)}…` : sel.quote}` }),
-    MAKE.map(([label, kind], i) => ((rect && !forRect(kind)) || (kind === 'note' && !canNote(sel)) ? null : keyButton(label, String(i + 1), { class: `k-${kind}`, onclick: () => makeFrom(i) }))),
+  const item = currentItem(), rect = sel.type === 'rect', image = isImage(sel);
+  replace(bar, h('span', { class: 'sel-quote', text: rect ? '矩形' : image ? '画像の文字' : `${sel.quote.length > 24 ? `${sel.quote.slice(0, 22)}…` : sel.quote}` }),
+    MAKE.map(([label, kind], i) => ((rect && !forRect(kind)) || (image && kind === 'index') || (kind === 'note' && !canNote(sel)) ? null : keyButton(label, String(i + 1), { class: `k-${kind}`, onclick: () => makeFrom(i) }))),
     item && item.position !== 'verified' && keyButton(`${item.id} の位置にする`, 'P', { class: 'place', onclick: placeHere }));
   bar.hidden = false;
   placeBar();

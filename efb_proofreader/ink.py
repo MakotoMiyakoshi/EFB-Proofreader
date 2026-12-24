@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 
 from . import pdfgeo
-from .model import SheetText
+from .model import Char, Leaf, Line, SheetText
 from .pdfgeo import Quad, Rect
 from .registration import PX, Raster, Registration, _affine, _warp, load_raster, open_pdf, page_chars, print_gray
 
@@ -730,6 +730,71 @@ def detect_marks(marked_path, sheet: int, clean_path=None, clean_sheet: int | No
     return _detect(raster, sheet, reg, expected, chars)
 
 
+def _letters(raster: Raster) -> np.ndarray:
+    """Mask of dark, uncoloured pieces of the size of printed letters (no rules, crop marks or pen)."""
+    s = raster.px_per_pt
+    dark = (raster.gray() < 120).astype(np.uint8)
+    if not raster.bilevel:
+        red, other, _ = _coloured(raster)
+        dark &= (red | other) == 0
+    _, lab, st, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    size = np.maximum(st[:, 2], st[:, 3]) / s
+    glyph = (size >= 0.55) & (size <= 30)
+    glyph[0] = False
+    return glyph[lab]
+
+
+BLANK_LETTER = "\u3013"  # stands for a printed letter whose identity is not known
+
+
+def printed_shapes(path, sheet: int, leaves: Sequence[dict]) -> SheetText:
+    """Lines and letter places of a scan that has no text: enough to point at a passage, not to read it."""
+    raster = load_raster(path, sheet)
+    doc = open_pdf(path)
+    try:
+        out = SheetText(sheet, pdfgeo.sheet_geom(doc[sheet - 1]))
+    finally:
+        doc.close()
+    s = raster.px_per_pt
+    ink = _letters(raster)
+    h, w = ink.shape
+    for lf in leaves:
+        out.leaves.append(Leaf(lf["side"], lf["rect"], lf.get("printed"), lf.get("printed_source")))
+        c = _affine(raster.from_canon, np.array([lf["rect"][:2], lf["rect"][2:]], np.float64))
+        x0, x1 = (int(v) for v in np.clip(np.sort(c[:, 0]), 0, w))
+        y0, y1 = int(0.13 * h), int(0.88 * h)
+        part = ink[y0:y1, x0:x1]
+        cols = np.nonzero(part.sum(0) >= 0.02 * part.shape[0])[0]
+        if not len(cols):
+            continue
+        runs = np.split(cols, np.nonzero(np.diff(cols) > 24 * s)[0] + 1)  # the widest block of print is the text
+        block = max(runs, key=lambda r: r[-1] - r[0])
+        left, right = max(0, int(block[0] - 3 * s)), int(block[-1] + 3 * s)
+        part = part[:, left:right]
+        filled = np.nonzero(part.sum(1) >= 0.6 * s)[0]
+        if not len(filled):
+            continue
+        rows = [(int(r[0]), int(r[-1]) + 1) for r in np.split(filled, np.nonzero(np.diff(filled) > 1.2 * s)[0] + 1)]
+        rows = [r for r in rows if r[1] - r[0] >= 4 * s]
+        if not rows:
+            continue
+        for a, b in rows:
+            ink_cols = np.nonzero(part[a:b].any(0))[0]
+            cells: list[list[int]] = []
+            for r in np.split(ink_cols, np.nonzero(np.diff(ink_cols) > 1)[0] + 1):
+                lo, hi = int(r[0]), int(r[-1]) + 1
+                if cells and lo - cells[-1][1] < 0.9 * s and hi - cells[-1][0] <= 1.05 * (b - a):
+                    cells[-1][1] = hi
+                else:
+                    cells.append([lo, hi])
+            start = len(out.chars)
+            for lo, hi in cells:
+                box = _to_rect(raster, (x0 + left + lo, y0 + a, x0 + left + hi, y0 + b))
+                out.chars.append(Char(BLANK_LETTER, pdfgeo.rect_to_quad(box), len(out.lines)))
+            out.lines.append(Line(lf["side"], start, len(out.chars), _to_rect(raster, (x0 + left + cells[0][0], y0 + a, x0 + left + cells[-1][1], y0 + b)), "body"))  # no line number: a running head cannot be told from the first line
+    return out
+
+
 def middle_page(path, sheet: int) -> tuple[float, float] | None:
     """Left and right edge (pt) of the print when one page stands in the middle of a wide scan; None for two pages.
 
@@ -740,17 +805,8 @@ def middle_page(path, sheet: int) -> tuple[float, float] | None:
         return None
     s = raster.px_per_pt
     h, w = raster.rgb.shape[:2]
-    dark = (raster.gray() < 120).astype(np.uint8)
-    if not raster.bilevel:
-        red, other, _ = _coloured(raster)
-        dark &= (red | other) == 0
     top = int(0.14 * h)
-    body = dark[top: int(0.86 * h)]
-    n, lab, st, _ = cv2.connectedComponentsWithStats(body, connectivity=8)
-    size = np.maximum(st[:, 2], st[:, 3]) / s
-    glyph = (size >= 1.5) & (size <= 30)
-    glyph[0] = False
-    body = glyph[lab]
+    body = _letters(raster)[top: int(0.86 * h)]
     step = max(1, round(4 * s))
     rows = [body[y: y + step] for y in range(0, body.shape[0], step)]
     reach = round(10 * s)

@@ -253,7 +253,7 @@ export function renderJpBar() {
     h('div', { class: 'zoomer' }, btn('−', '縮小（−）', () => W.jp.zoom(1 / 1.15)), jpZoom, btn('＋', '拡大（+）', () => W.jp.zoom(1.15))),
     btn('矩形', '矩形で囲む（M）', toggleTool, { class: 'tool', 'aria-pressed': String(W.jp.tool === 'rect') }),
     btn('印', '候補の印を表示（O）', toggleOverlay, { class: 'tool', 'aria-pressed': String(W.overlay) }));
-  const text = W.jp.painted && W.jp.painted.sheet === W.sheet ? W.jp.text : null, hint = text && !text.chars.length ? text.reason || 'この面では文字を選べません。矩形（M または Shift+ドラッグ）で囲んでください。' : '';
+  const text = W.jp.painted && W.jp.painted.sheet === W.sheet ? W.jp.text : null, hint = text && !text.chars.length ? text.reason || 'この面では文字を選べません。矩形（M または Shift+ドラッグ）で囲んでください。' : text && text.chars[0] && text.chars[0][0] === '〓' ? '画像だけの面です。文字はなぞって選べます。現行の文は手で入力します。' : '';
   $('jp-note').textContent = [W.jpNote, hint].filter(Boolean).join('　');
   $('jp-note').hidden = !W.jpNote && !hint;
 }

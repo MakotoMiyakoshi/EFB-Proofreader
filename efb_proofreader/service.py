@@ -109,6 +109,9 @@ class Service:
     def text_path(self, sha: str, sheet: int) -> Path:
         return self._cache("text", sha[:24], f"{sheet}.json")
 
+    def shape_path(self, sha: str, sheet: int) -> Path:
+        return self._cache("marks", "shapes", sha[:24], f"{sheet}.json")
+
     def reg_path(self, marked: str, clean: str, ms: int, cs: int) -> Path:
         return self._cache("reg", f"{marked[:16]}_{clean[:16]}", f"{ms}_{cs}.json")
 
@@ -430,7 +433,8 @@ class Service:
         by_sheet = {i: str(self.text_path(clean, i)) for i in range(1, n + 1) if self.text_path(clean, i).exists()}
         maps = self.store.sheet_maps(marked, clean) if marked else {}
         pairs = {m["clean_sheet"]: ms for ms, m in maps.items() if m["clean_sheet"]}
-        return {"clean_sha": clean, "marked_sha": marked or "", "clean": self.copy_of(clean), "marked": self.copy_of(marked) if marked else "", "texts": list(by_sheet.values()),
+        shapes = {i: str(self.shape_path(marked, i)) for i in range(1, self.store.document(marked)["sheets"] + 1) if i not in set(pairs.values()) and self.shape_path(marked, i).exists()} if marked else {}
+        return {"shapes": shapes, "clean_sha": clean, "marked_sha": marked or "", "clean": self.copy_of(clean), "marked": self.copy_of(marked) if marked else "", "texts": list(by_sheet.values()),
                 "text_by_sheet": by_sheet, "pairs": pairs, "reg": {ms: str(self.reg_path(marked, clean, ms, cs)) for cs, ms in pairs.items()},
                 "leaves": {f"{doc}:{lf['sheet']}:{lf['side']}": {"printed": lf["printed"]} for doc, sha in (("clean", clean), ("marked", marked)) if sha for lf in self.store.leaves(sha)}}
 
@@ -463,7 +467,11 @@ class Service:
             place = self.workers.fast.run("place_from_selection", doc, body["sheet"], body["side"], rng, body.get("rect"), edge, self.context(ch))
         except ValueError as e:
             raise StoreError("bad_place", str(e)) from e
-        quote = place["quote"] or body.get("quote") or ""
+        quote = place["quote"] or (body.get("quote") or "").strip()
+        if not quote and rng is not None and kind != "query":
+            raise StoreError("no_wording", "この面は画像だけなので、紙面の文を「現行の文」に入力してください。")
+        if not quote and kind == "equation":
+            quote = "（印の箇所）"
         a = place["anchors"][0]
         clean = next((x for x in place["anchors"] if x["doc"] == "clean"), a)
         raw = {"schema": 1, "id": "new", "project": self.ws.project, "chapter": ch, "source": "user", "document": src.get("clean") or "", "kind": kind, "printed": a["printed"],
@@ -573,6 +581,12 @@ class Service:
                     if reg.exists() and txt.exists():
                         out = reg.with_name(f"{reg.stem}.text-{version('text')}.json")
                         return out if out.exists() else Path(self.workers.fast.run("api_text", str(txt), str(out), str(reg)))
+                if not (m and m["clean_sheet"]) and self._kind(sha) == "scan":
+                    p = self.shape_path(sha, sheet)
+                    if not p.exists():
+                        self.workers.fast.run("shapes", self.copy_of(sha), sheet, [lf for lf in self.store.leaves(sha) if lf["sheet"] == sheet], str(p))
+                    out = p.with_name(f"{sheet}.api-{version('text')}.json")
+                    return out if out.exists() else Path(self.workers.fast.run("api_text", str(p), str(out)))
         return {"sheet": sheet, "width": sizes[sheet - 1][0], "height": sizes[sheet - 1][1], "mapped": False, "reason": "この面には使える文字情報がありません。矩形で指定できます。",
                 "leaves": [{k: lf[k] for k in ("side", "printed", "rect", "blank")} for lf in self.store.leaves(sha) if lf["sheet"] == sheet], "lines": [], "chars": []}
 

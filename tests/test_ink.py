@@ -199,3 +199,16 @@ def test_one_page_in_the_middle_is_not_two(tmp_path):
     a, wide = ink.middle_page(one, 1), pymupdf.open(one)[0].rect.width
     assert a and 0.32 < a[0] / wide < 0.36 and 0.63 < a[1] / wide < 0.67
     assert ink.middle_page(scan("two.pdf", [300, 1190]), 1) is None
+
+
+def test_letters_of_an_image_can_be_pointed_at(tmp_path):
+    img = np.full((1520, 2150, 3), 255, np.uint8)
+    for n, y in enumerate(range(320, 1200, 40)):
+        for k in range(20 if n % 5 else 9):
+            cv2.rectangle(img, (300 + k * 30, y), (300 + k * 30 + 20, y + 20), (20, 20, 20), 2)
+    path = image_pdf(tmp_path / "shapes.pdf", [img])
+    w, h = pymupdf.open(path)[0].rect.br
+    st = ink.printed_shapes(path, 1, [{"side": "left", "rect": [0, 0, w / 2, h]}, {"side": "right", "rect": [w / 2, 0, w, h]}])
+    assert [ln.end - ln.start for ln in st.lines][:6] == [9, 20, 20, 20, 20, 9] and len(st.lines) == 22
+    assert {ln.side for ln in st.lines} == {"left"} and {c.c for c in st.chars} == {ink.BLANK_LETTER}
+    assert abs(st.chars[0].quad[0] / w - 300 / 2150) < 0.002
