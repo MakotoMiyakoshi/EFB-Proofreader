@@ -13,7 +13,7 @@ Evidence that involves real proofs is kept outside this public repository. "Pass
 | 08 decisions survive a killed process | passed | the case "edit, then accept" by unit test |
 | 09 import again, wrong lines | passed | kit examples |
 | 10 keys, input method, double click | partly | simulated input method only |
-| 11 double start, conflicts, lock, interruption | passed except full disk | |
+| 11 double start, conflicts, lock, interruption | partly | double start and a killed process in the real program; conflicts and interrupted export by unit test; a full disk and a locked record not tried in the real program |
 | 12 restore elsewhere | passed | synthetic record |
 | 13 existing annotations unchanged | passed | real annotated proofs |
 | 14 Acrobat | partly | opened and saved again by script, annotations identical; reading and print preview are for the user |
@@ -21,7 +21,7 @@ Evidence that involves real proofs is kept outside this public repository. "Pass
 | 16 differing versions | partly | synthetic |
 | 17 Word | passed | opened, saved and exported in Word |
 | 18 index density | counting passed | hand calculation on a real chapter open |
-| 19 screen sizes, keyboard round | passed | 1366 and 1920 wide, 200 % scaling |
+| 19 screen sizes, keyboard round | partly | layout at 1366 and 1920 wide and at the size that 200 % scaling leaves; the complete Tab order was not walked through |
 | 20 long original | not run | memory and waiting time not recorded |
 | 21 log and package without private text | passed | bin/check_public.py, server tests |
 | 22 five real places from start to end | partly | all chapters exported with trial corrections; choice of places by the user open |
