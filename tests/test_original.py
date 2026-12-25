@@ -38,7 +38,7 @@ def book(tmp_path):
             + p("EFBBody", '<w:commentRangeStart w:id="0"/><w:commentRangeStart w:id="1"/>' + r(FIRST) + '<w:commentRangeEnd w:id="0"/><w:commentRangeEnd w:id="1"/>')
             + p("EFBEquation", frac) + p("EFBBody", r(SECOND) + r("&lt;b&gt;x&lt;/b&gt;", "<w:i/>"))
             + p("Heading1", r("Appendix B Other Things [orig. p. 9]")) + p("EFBBody", r("Nothing here.")))
-    path = word(tmp_path / "text.docx", body, comment(0, "原著者の訂正を反映", "旧: ten electrodes", "新: nine electrodes", "出典: nobody") + comment(1, "要確認(高): sphere"))
+    path = word(tmp_path / "text.docx", body, comment(0, "原著者の訂正を反映", "旧: ten electrodes", "新: nine electrodes", "出典: nobody") + comment(1, "訳者の採否を反映(2000-01-01)", "旧: metal sphere → 新: wooden sphere", "理由: none"))
     doc = pymupdf.open()
     for text in (FIRST, SECOND):
         page = doc.new_page(width=430, height=665)
@@ -52,8 +52,8 @@ def test_reading_keeps_text_notes_and_formulas(book):
     assert list(d) == ["ch01", "app-B"]
     head, first, eq, second = d["ch01"]
     assert original.plain(head["body"]) == "1 Invented Things" and head["page"] == "1"
-    assert [n["kind"] for n in first["notes"]] == ["update", "doubt"]
-    assert [n[1] for n in first["body"] if 0 in n[-1]] == ["nine electrodes"] and original.plain(first["body"]) == FIRST
+    assert [n["kind"] for n in first["notes"]] == ["update", "decided"]
+    assert [n[1] for n in first["body"] if 0 in n[-1]] == ["nine electrodes"] and [n[1] for n in first["body"] if 1 in n[-1]] == ["wooden sphere"] and original.plain(first["body"]) == FIRST
     assert eq["body"][0][1][1][0][0] == "mfrac"
     assert second["body"][-1][:3] == ["t", "<b>x</b>", "i"]
 

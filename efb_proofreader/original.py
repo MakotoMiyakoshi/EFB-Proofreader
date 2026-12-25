@@ -8,7 +8,7 @@ list of known elements, so nothing in the Word file can act as markup.
   paragraph  {"i", "role", "body": [node], "notes": [note], "parts": [{"sheet", "rect"}], "at": sheet}
   node       ["t", text, flags, note numbers] with flags from "ibuv" (v: subscript, u: superscript)
              ["m", tree, note numbers]        with tree = [element, children or text, attributes]
-  note       {"kind": "update" | "reference" | "doubt" | "other", "text"}
+  note       {"kind": "update" | "decided" | "reference" | "doubt" | "other", "text"}
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _xml(z: zipfile.ZipFile, name: str):
 
 def _note(text: str) -> dict:
     head = text[:40]
-    kind = "doubt" if head.startswith("要確認") else "reference" if head.startswith("文献") else "update" if re.match(r"原著者|第\d+刷|原書の誤植", head) else "other"
+    kind = "doubt" if head.startswith("要確認") else "reference" if head.startswith("文献") else "decided" if head.startswith("訳者の採否を反映") else "update" if re.match(r"原著者|第\d+刷|原書の誤植", head) else "other"
     return {"kind": kind, "text": text}
 
 
@@ -91,9 +91,10 @@ def read(path: str | Path) -> dict[str, list[dict]]:
         for n in nodes:
             n[-1] = [order[x] for x in n[-1] if x in order]
         for n, k in order.items():  # comments mark whole paragraphs; what matters is the new wording inside
-            new = re.search(r"^新(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*(.+)$", notes[n]["text"], re.M) if n in notes and notes[n]["kind"] == "update" else None
-            if new:
-                nodes = _mark_only(nodes, k, new[1].strip())
+            kind = notes[n]["kind"] if n in notes else ""
+            new = re.search(r"(?:^|→\s*)新(?:（[^）\n]*）|\([^)\n]*\))?\s*[:：]\s*(.+)$", notes[n]["text"], re.M) if kind in ("update", "decided") else None
+            if new or kind == "decided":
+                nodes = _mark_only(nodes, k, new[1].strip() if new else "\0")
         out[key].append({"i": len(out[key]), "role": ROLES[style], "level": int(style[-1]) if style.startswith("Heading") else 0, "page": page, "body": nodes,
                          "notes": [notes[n] for n in used if n in notes], "parts": []})
     if not out:

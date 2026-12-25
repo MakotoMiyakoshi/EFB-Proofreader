@@ -3,7 +3,7 @@ import { h, $, replace } from './dom.js';
 import { S } from './store.js';
 import { TAGS, ATTRS, NS } from './mathview.js';
 
-const KINDS = { update: '原著者の更新', reference: '文献の訂正', doubt: '原書の疑問箇所（採否未定）', other: '注記' };
+const KINDS = { update: '原著者の更新', reference: '文献の訂正', decided: '訳者の採否を反映', doubt: '要確認（未解決）', other: '注記' };
 let shown = '';
 
 function maths([tag, kids, attrs]) {
@@ -16,13 +16,14 @@ function maths([tag, kids, attrs]) {
   return el;
 }
 function inline(node, notes) {
-  const refs = node[node.length - 1], update = refs.some((n) => notes[n] && notes[n].kind === 'update');
+  const refs = node[node.length - 1], has = (kind) => refs.some((n) => notes[n] && notes[n].kind === kind);
   let el;
   if (node[0] === 'm') { el = document.createElementNS(NS, 'math'); el.append(maths(node[1])); } else {
     el = document.createTextNode(node[1]);
     for (const f of node[2]) el = h({ i: 'i', b: 'b', u: 'sup', v: 'sub' }[f] || 'span', null, el);
   }
-  return update ? h('span', { class: 'ot-new', title: '原著者の更新が入った箇所' }, el) : el;
+  if (has('update')) return h('span', { class: 'ot-new', title: '原著者の更新が入った箇所' }, el);
+  return has('decided') ? h('span', { class: 'ot-decided', title: '訳者の採否を反映した箇所。原書の画像とは違います' }, el) : el;
 }
 function block(b, hit) {
   const updates = b.notes.filter((n) => n.kind === 'update'), rest = b.notes.filter((n) => n.kind !== 'update');
