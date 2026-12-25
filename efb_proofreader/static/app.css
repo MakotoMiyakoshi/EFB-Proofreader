@@ -193,3 +193,13 @@ body[data-tabs=on] #top { flex-wrap: wrap; height: auto; row-gap: 0; min-height:
 @media (max-width: 1099px), (max-height: 620px) { #top { min-height: 34px; } .f { gap: 2px 8px; } #actions .act { min-height: 28px; } .home { gap: 10px; } #page { padding: 10px 12px 40px; } .dlg { padding: 12px 14px; } }
 @media (prefers-reduced-motion: no-preference) { button, .row { transition: background-color .08s; } }
 @media (forced-colors: active) { .mark, .chip, #save { border: 1px solid CanvasText; } }
+
+/* the checked English text under (or instead of) the scan */
+#en-bar { flex-wrap: wrap; } .bar [aria-pressed=true]:hover:not(:disabled) { background: var(--ink-2); }
+#en-text { flex: 0 0 44%; min-height: 0; overflow: auto; position: relative; padding: 8px 12px; background: var(--field); border-top: 2px solid var(--line); }
+#en-text[hidden] { display: none; } #en[data-show=text] #en-view { display: none; } #en[data-show=text] #en-text { flex: 1; border-top: 0; }
+.ot-block { padding: 2px 8px; border-left: 3px solid transparent; margin-bottom: 6px; } .ot-block > p, .ot-block > h4 { margin: 0; white-space: pre-wrap; } .ot-block > h4 { font-weight: 700; }
+.ot-block.is-hit { background: var(--accent-soft); border-left-color: var(--accent); } .ot-block.is-equation > p { text-align: center; } .ot-block.is-reference > p, .ot-block.is-caption > p, .ot-block.is-table > p { font-size: 13px; }
+.ot-block math { font-size: 1.1em; } .ot-block .mb { font-weight: 700; }
+.ot-new { background: #f4ead9; border-bottom: 2px solid var(--orange); }
+.ot-note { margin: 3px 0 0; font-size: 13px; color: var(--ink-2); white-space: pre-wrap; } .ot-note b { margin-right: 8px; } .ot-note p { margin: 2px 0; } .ot-note.is-update { border-left: 3px solid var(--orange); padding-left: 7px; color: var(--ink); } .ot-note.is-update b { color: var(--orange); }

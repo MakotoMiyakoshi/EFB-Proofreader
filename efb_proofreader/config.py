@@ -74,6 +74,11 @@ class Workspace:
     def db(self) -> Path:
         return self.dir / "efb.sqlite3"
 
+    @property
+    def original(self) -> Path:
+        """The workspace's own copy of the checked English text, if the user has given one."""
+        return self.dir / "inputs" / "original_text.docx"
+
     def sub(self, name: str) -> Path:
         if name not in FOLDERS:
             raise ValueError(name)

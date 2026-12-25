@@ -2,9 +2,9 @@
 import { h, replace } from './dom.js';
 import { api } from './api.js';
 
-const NS = 'http://www.w3.org/1998/Math/MathML';
-const TAGS = new Set('math mrow mi mn mo mtext mspace ms msub msup msubsup munder mover munderover mmultiscripts mprescripts none mfrac msqrt mroot mstyle mpadded mphantom mtable mtr mtd menclose merror semantics'.split(' '));
-const ATTRS = new Set('mathvariant display displaystyle scriptlevel stretchy fence separator form lspace rspace largeop movablelimits symmetric accent accentunder linethickness columnalign rowalign columnspacing rowspacing columnspan rowspan width height depth voffset minsize maxsize notation'.split(' '));
+export const NS = 'http://www.w3.org/1998/Math/MathML';
+export const TAGS = new Set('math mrow mi mn mo mtext mspace ms msub msup msubsup munder mover munderover mmultiscripts mprescripts none mfrac msqrt mroot mstyle mpadded mphantom mtable mtr mtd menclose merror semantics'.split(' '));
+export const ATTRS = new Set('mathvariant display displaystyle scriptlevel stretchy fence separator form lspace rspace largeop movablelimits symmetric accent accentunder linethickness columnalign rowalign columnspacing rowspacing columnspan rowspan width height depth voffset minsize maxsize notation'.split(' '));
 function rebuild(node) {
   if (node.nodeType === 3) return document.createTextNode(node.data);
   if (node.nodeType !== 1 || !TAGS.has(node.localName)) return null;

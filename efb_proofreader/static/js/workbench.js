@@ -6,9 +6,10 @@ import { leafBoxes, fitTextMap, anchorRect, quadRect, union, intersects } from '
 import { images, sheetText, sheetTextNow } from './images.js';
 import { drawItem, drawNote } from './overlay.js';
 import { SIDE, POSITION } from './labels.js';
+import { hasOriginal, renderOriginal } from './original.js';
 import { toast } from './dialog.js';
 
-export const W = { doc: 'marked', sheet: 1, side: 'left', sync: true, overlay: true, jp: null, en: null, enSheet: null, enHits: [], enAt: 0, jpNote: '', enNote: '' };
+export const W = { doc: 'marked', sheet: 1, side: 'left', sync: true, enShow: 'both', overlay: true, jp: null, en: null, enSheet: null, enHits: [], enAt: 0, jpNote: '', enNote: '' };
 let boxes = { marked: new Map(), clean: new Map() };
 let enToken = 0;
 const remember = debounce(() => emit('view'), 400);
@@ -265,8 +266,17 @@ export const focusRect = () => {
 export function toggleTool() { W.jp.tool = W.jp.tool === 'rect' ? 'text' : 'rect'; renderJpBar(); }
 export function toggleOverlay() { W.overlay = !W.overlay; W.jp.redraw(); renderJpBar(); }
 
+/** The scan, the checked text, or both, in the English pane. Without such a text only the scan. */
+function showOriginal() {
+  const mode = S.chapter && S.chapter.english && hasOriginal() ? W.enShow : 'scan';
+  $('en').dataset.show = mode;
+  $('en-text').hidden = mode === 'scan';
+  renderOriginal(W.enSheet, W.enHits);
+}
+function setShow(mode) { W.enShow = mode; renderEnBar(); remember(); }
 function renderEnBar() {
   if (!W.en) return;
+  showOriginal();
   const fit = W.en.fit, has = !!(S.chapter && S.chapter.english);
   const page = h('input', { type: 'text', inputmode: 'numeric', value: String(W.enSheet || ''), 'aria-label': '原著のPDF面', size: '3', disabled: !has, autocomplete: 'off' });
   page.addEventListener('keydown', (e) => { if (e.isComposing || e.keyCode === 229) return; if (e.key === 'Escape') page.blur(); if (e.key === 'Enter') { const n = Number(page.value.normalize('NFKC')); page.blur(); if (n) goEnglish(n, null); } });
@@ -277,6 +287,7 @@ function renderEnBar() {
     h('div', { class: 'pager' }, btn('‹', '原著の前の面', () => goEnglish(W.enSheet - 1, null)), h('label', null, '面 ', page), btn('›', '原著の次の面', () => goEnglish(W.enSheet + 1, null))),
     h('div', { class: 'seg', role: 'group', 'aria-label': '原著の表示範囲' }, btn('幅', '幅に合わせる', () => { W.en.setFit('width', W.enHits[W.enAt]?.rect); renderEnBar(); }, { 'aria-pressed': String(fit === 'width') }), btn('全体', '1頁全体', () => { W.en.setFit('leaf'); renderEnBar(); }, { 'aria-pressed': String(fit === 'leaf') })),
     h('div', { class: 'zoomer' }, btn('−', '縮小', () => W.en.zoom(1 / 1.15)), enZoom, btn('＋', '拡大', () => W.en.zoom(1.15))),
+    hasOriginal() && h('div', { class: 'seg', role: 'group', 'aria-label': '原著の見せ方' }, [['scan', '画像', '原書の画像だけ'], ['both', '両方', '画像の下に、照合済みの英文を出します'], ['text', '英文', '照合済みの英文だけ']].map(([m, label, title]) => btn(label, title, () => setShow(m), { 'aria-pressed': String(W.enShow === m) }))),
     h('label', { class: 'sync', title: '項目を移ると原著も対応箇所へ動きます' }, sync, '連動'),
     W.enHits.length > 1 && btn(`対応 ${W.enAt + 1}／${W.enHits.length}`, '次の対応箇所', nextEnglishHit, { class: 'tool' }));
   $('en-note').textContent = W.enNote;

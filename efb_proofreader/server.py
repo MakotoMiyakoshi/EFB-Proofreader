@@ -190,6 +190,9 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
     async def segments(r):
         return await call(s.segments, r.path_params["ch"])
 
+    async def original(r):
+        return await call(s.original, r.path_params["ch"])
+
     async def conflicts(r):
         return {"conflicts": await call(s.store.open_conflicts, r.path_params["ch"])}
 
@@ -359,7 +362,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
     routes = [
         Route("/", page_file), Route("/launch", launch), Route("/healthz", healthz),
         Route("/api/state", api(state)), Route("/api/chapters/{ch}", api(chapter)), Route("/api/chapters/{ch}/items", api(items)), Route("/api/chapters/{ch}/notes", api(notes)),
-        Route("/api/chapters/{ch}/segments", api(segments)), Route("/api/chapters/{ch}/conflicts", api(conflicts)),
+        Route("/api/chapters/{ch}/segments", api(segments)), Route("/api/chapters/{ch}/original", api(original)), Route("/api/chapters/{ch}/conflicts", api(conflicts)),
         Route("/api/chapters/{ch}/analyse", api(analyse), methods=["POST"]), Route("/api/chapters/{ch}/sources", api(switch_source), methods=["POST"]),
         Route("/api/doc/{sha}/sheet/{n:int}/image", api(image)), Route("/api/doc/{sha}/sheet/{n:int}/text", api(text)),
         Route("/api/items", api(new_item), methods=["POST"]), Route("/api/items/{uid:int}/decision", api(decide), methods=["POST"]),

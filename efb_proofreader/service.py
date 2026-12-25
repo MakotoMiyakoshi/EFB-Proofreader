@@ -27,7 +27,7 @@ from .workers import Workers
 SCALES = (0.25, 0.5, 1.0, 1.5, 2.0, 2.78, 3.5, 4.5, 6.0)
 IMAGE_BUDGET = 3_000_000_000
 _HERE = Path(__file__).resolve().parent
-_PARTS = {"text": ("textlayer", "model", "pdfgeo"), "reg": ("registration", "pdfgeo"), "marks": ("ink", "registration", "textlayer", "pdfgeo"), "seg": ("bilingual", "textlayer", "model")}
+_PARTS = {"text": ("textlayer", "model", "pdfgeo"), "reg": ("registration", "pdfgeo"), "marks": ("ink", "registration", "textlayer", "pdfgeo"), "seg": ("bilingual", "textlayer", "model"), "orig": ("original", "bilingual", "pdfgeo")}
 
 
 @lru_cache
@@ -89,6 +89,7 @@ class Service:
         self._jobs_lock = threading.Lock()
         self._chapter_locks: dict[str, threading.Lock] = {}
         self.checked: set[str] = set()  # chapters whose files and pairing were checked since the start
+        self._original: tuple[Any, str] = (None, "")  # (time and size, fingerprint) of the checked English text
         self._previews: "OrderedDict[str, dict]" = OrderedDict()
         self._image_locks: dict[str, threading.Lock] = {}
         self._warnings: dict[str, list[dict]] = {}
@@ -117,6 +118,16 @@ class Service:
 
     def seg_path(self, clean: str, english: str) -> Path:
         return self._cache("seg", f"{clean[:16]}_{english[:16]}.json")
+
+    def original_path(self, ch: str, english: str, rng: list[int]) -> Path | None:
+        """Where the checked English text of a chapter is kept, or None when the user has given no such text."""
+        src = self.ws.original
+        if not src.exists():
+            return None
+        st = src.stat()
+        if self._original[0] != (st.st_mtime_ns, st.st_size):
+            self._original = (st.st_mtime_ns, st.st_size), hashlib.sha256(src.read_bytes()).hexdigest()
+        return self._cache("orig", f"{self._original[1][:16]}_{english[:16]}", f"{ch}_{rng[0]}-{rng[1]}.json")
 
     # ---- jobs -------------------------------------------------------------------------------
 
@@ -245,6 +256,12 @@ class Service:
                 except Exception as e:  # noqa: BLE001 - the proof can be worked on without it
                     self._warn(ch, "segments", "英語原著との対応づけができませんでした。英語は手で頁を送って使えます。")
                     self.log.write("segments_failed", ch=ch, where=error_place(e))
+                try:
+                    self._read_original(job, ch, english, force)
+                    self._unwarn(ch, "original")
+                except Exception as e:  # noqa: BLE001 - the scan of the book is still there
+                    self._warn(ch, "original", "照合済みの英文を読み込めませんでした。原書の画像はそのまま使えます。")
+                    self.log.write("original_failed", ch=ch, where=error_place(e))
             if failed:
                 self._warn(ch, "partial", f"{failed}面で文字の位置を読み取れませんでした。その面は矩形で指定してください。")
             job.step("")
@@ -420,6 +437,14 @@ class Service:
         texts = [str(self.text_path(clean, i)) for i in range(1, n + 1) if self.text_path(clean, i).exists()]
         draft = cfg.draft if cfg and cfg.draft and Path(cfg.draft).exists() else None
         self.workers.batch.run("segments", self.copy_of(english), rng[0], rng[1], texts, draft, str(out), timeout=600)
+
+    def _read_original(self, job: Job, ch: str, english: str, force: bool) -> None:
+        rng = next(c for c in self.store.chapters() if c["ch"] == ch)["english_range"]
+        out = self.original_path(ch, english, rng) if rng else None
+        if out is None or out.exists() and not force:
+            return
+        job.step("照合済みの英文を原書の頁に合わせています")
+        self.workers.batch.run("original", str(self.ws.original), ch, self.copy_of(english), rng[0], rng[1], str(out), timeout=300)
 
     # ---- positions --------------------------------------------------------------------------
 
@@ -670,6 +695,12 @@ class Service:
         src = self.store.sources(ch)
         p = self.seg_path(src.get("clean", "x"), src.get("english", "x"))
         return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"segments": [], "gaps": []}
+
+    def original(self, ch: str) -> dict:
+        english = self.store.sources(ch).get("english")
+        rng = next((c["english_range"] for c in self.store.chapters() if c["ch"] == ch), None)
+        p = self.original_path(ch, english, rng) if english and rng else None
+        return json.loads(p.read_text(encoding="utf-8")) if p and p.exists() else {"blocks": []}
 
     def pair_sheets(self, ch: str, marked_sheet: int, clean_sheet: int | None) -> Job:
         src = self.store.sources(ch)

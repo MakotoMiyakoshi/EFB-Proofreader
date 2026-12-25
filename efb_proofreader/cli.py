@@ -219,6 +219,20 @@ def carry_items(args) -> int:
     return 1 if r["different"] else 0
 
 
+def original_text(args) -> int:
+    """Give the workspace its own copy of the checked English text (a Word file), after a trial reading."""
+    from .original import OriginalError, read
+    ws = config.load(args.data, args.workspace)
+    try:
+        chapters = read(args.file)
+    except OriginalError as e:
+        say(str(e), error=True)
+        return 2
+    config.write_atomic(ws.original, Path(args.file).read_bytes())
+    say(f"英文の定本を{ws.label}の作業領域に入れました（{len(chapters)}章・付録）。次に起動したときから表示されます。")
+    return 0
+
+
 def configure(args) -> int:
     """Take over the list of input files written by the inventory stage."""
     d = json.loads(Path(args.inputs).read_text(encoding="utf-8-sig"))
@@ -248,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("carry")
     s.add_argument("--from", dest="source", choices=list(config.KINDS), default="test")
     s.set_defaults(fn=carry_items)
+    s = sub.add_parser("original")
+    s.add_argument("file")
+    s.set_defaults(fn=original_text)
     s = sub.add_parser("configure")
     s.add_argument("--inputs", required=True, help="app_inputs.json of the inventory stage")
     s.add_argument("--project", default="BOOK", help="identifier used in candidate files")

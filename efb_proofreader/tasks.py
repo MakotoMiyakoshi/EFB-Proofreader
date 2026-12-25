@@ -439,6 +439,13 @@ def segments(english: str, first: int, last: int, text_paths: list[str], draft: 
     return {"segments": len(al.segments), "gaps": len(al.gaps)}
 
 
+def original(path: str, ch: str, english: str, first: int, last: int, out: str) -> dict:
+    from . import original as text
+    blocks = text.chapter(path, ch, english, first, last)
+    _dump(out, {"blocks": blocks})
+    return {"blocks": len(blocks), "placed": sum(bool(b["parts"]) for b in blocks)}
+
+
 def mathml(tex: str) -> str:
     from . import math_omml
     return math_omml.tex_to_mathml(tex)

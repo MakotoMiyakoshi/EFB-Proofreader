@@ -48,6 +48,7 @@ export const api = {
   chapter: (ch) => get(`/api/chapters/${enc(ch)}`),
   items: (ch) => get(`/api/chapters/${enc(ch)}/items`).then((r) => r.items || r),
   notes: (ch) => get(`/api/chapters/${enc(ch)}/notes`).then((r) => r.notes || r),
+  original: (ch) => get(`/api/chapters/${enc(ch)}/original`).then((r) => r.blocks),
   segments: (ch) => get(`/api/chapters/${enc(ch)}/segments`).then((r) => r.segments || r),
   text: (sha, sheet) => get(`/api/doc/${enc(sha)}/sheet/${sheet}/text`),
   imageUrl: (sha, sheet, scale) => `/api/doc/${enc(sha)}/sheet/${sheet}/image?s=${scale}`,

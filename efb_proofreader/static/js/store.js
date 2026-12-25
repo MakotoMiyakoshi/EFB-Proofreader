@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { anchorRect } from './geom.js';
 
 export const S = {
-  state: null, ch: null, chapter: null, items: [], notes: [], segments: [],
+  state: null, ch: null, chapter: null, items: [], notes: [], segments: [], original: [],
   mode: 'proof', uid: null, noteUid: null,
   filters: { proof: {}, notes: {}, index: {} }, view: {},
   drafts: new Map(),     // uid -> {target, term}: typed but not saved
@@ -110,7 +110,7 @@ export function neighbour(uid, step, mode = S.mode) {
 }
 
 export async function loadChapter(ch) {
-  const [chapter, items, notes, segments] = await Promise.all([api.chapter(ch), api.items(ch), api.notes(ch), api.segments(ch).catch(() => [])]);
-  S.ch = ch; S.chapter = chapter; S.segments = segments; S.drafts.clear(); S.noteDrafts.clear(); S.routes.clear();
+  const [chapter, items, notes, segments, original] = await Promise.all([api.chapter(ch), api.items(ch), api.notes(ch), api.segments(ch).catch(() => []), api.original(ch).catch(() => [])]);
+  S.ch = ch; S.chapter = chapter; S.segments = segments; S.original = original; S.drafts.clear(); S.noteDrafts.clear(); S.routes.clear();
   setItems(items); setNotes(notes);
 }

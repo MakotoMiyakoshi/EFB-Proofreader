@@ -131,7 +131,7 @@ const remember = debounce(() => {
   if (!S.ch) return;
   api.position({
     ch: S.ch, mode: S.mode, item: S.uid, note: S.noteUid, filters: S.filters,
-    view: { ...V, doc: W.doc, sheet: W.sheet, side: W.side, fit: W.jp.fit, leafMode: W.jp.leafMode, k: W.jp.view.k, enFit: W.en.fit, enK: W.en.view.k, sync: W.sync, overlay: W.overlay },
+    view: { ...V, doc: W.doc, sheet: W.sheet, side: W.side, fit: W.jp.fit, leafMode: W.jp.leafMode, k: W.jp.view.k, enFit: W.en.fit, enK: W.en.view.k, sync: W.sync, enShow: W.enShow, overlay: W.overlay },
   }).catch(() => {}); // only a convenience; decisions are saved elsewhere
 }, 900);
 
@@ -261,7 +261,7 @@ async function start() {
   const p = S.state.position || {}, v = p.view || {};
   S.filters = { proof: {}, notes: {}, index: {}, ...(p.filters || {}) };
   V.layout = LAYOUTS[v.layout] ? v.layout : 'jp'; V.queue = v.queue !== false; V.pane = v.pane === 'en' ? 'en' : 'jp'; V.sizes = v.sizes || {};
-  W.sync = v.sync !== false; W.overlay = v.overlay !== false; if (v.doc === 'clean') W.doc = 'clean';
+  W.sync = v.sync !== false; W.enShow = ['scan', 'both', 'text'].includes(v.enShow) ? v.enShow : 'both'; W.overlay = v.overlay !== false; if (v.doc === 'clean') W.doc = 'clean';
   if (v.fit !== undefined) W.jp.fit = v.fit;
   W.jp.leafMode = v.leafMode !== false; if (v.k) W.jp.view.k = v.k;
   if (v.enFit !== undefined) W.en.fit = v.enFit;
