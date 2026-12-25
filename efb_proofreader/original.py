@@ -8,7 +8,8 @@ list of known elements, so nothing in the Word file can act as markup.
   paragraph  {"i", "role", "body": [node], "notes": [note], "parts": [{"sheet", "rect"}], "at": sheet}
   node       ["t", text, flags, note numbers] with flags from "ibuv" (v: subscript, u: superscript)
              ["m", tree, note numbers]        with tree = [element, children or text, attributes]
-  note       {"kind": "update" | "decided" | "reference" | "doubt" | "other", "text"}
+             ["f", number, note numbers]      a footnote mark; its text is a note of the kind "foot"
+  note       {"kind": "foot" | "update" | "decided" | "reference" | "doubt" | "other", "text"}
 """
 
 from __future__ import annotations
@@ -68,6 +69,11 @@ def read(path: str | Path) -> dict[str, list[dict]]:
             if "word/comments.xml" in z.namelist():
                 for c in _xml(z, "word/comments.xml"):
                     notes[c.get(W + "id")] = _note("\n".join(t for p in c.iter(W + "p") if (t := "".join(x.text or "" for x in p.iter(W + "t")).strip())))
+            if "word/footnotes.xml" in z.namelist():
+                for f in _xml(z, "word/footnotes.xml"):
+                    if f.get(W + "type") in (None, "normal"):
+                        text = "\n".join("".join(x.text or "" for x in p.iter(W + "t", M + "t")) for p in f.iter(W + "p")).strip()
+                        notes["f" + f.get(W + "id")] = {"kind": "foot", "text": re.sub(r"^訳注\s*[:：]\s*", "", text)}
     except (zipfile.BadZipFile, KeyError, OSError, SyntaxError) as e:
         raise OriginalError("英文の定本ファイルを読めません。") from e
     out: dict[str, list[dict]] = {}
@@ -165,6 +171,9 @@ def _inline(p, open_ids: list[str]) -> tuple[list, list[str]]:
                         text("\t" if x.tag == W + "tab" else "\n", flags)
                     elif x.tag == W + "noBreakHyphen":
                         text("-", flags)
+                    elif x.tag == W + "footnoteReference":
+                        used.append("f" + x.get(W + "id"))
+                        out.append(["f", x.get(W + "id"), ["f" + x.get(W + "id")]])
                     elif x.tag == W + "object":
                         text("［式は原書の画像でご確認ください］", flags)
             elif c.tag == M + "oMath":
@@ -273,7 +282,7 @@ def _tokens(s: str, upright: bool, bold: bool) -> list:
 def plain(nodes: list) -> str:
     def flat(t) -> str:
         return t[1] if isinstance(t[1], str) else "".join(map(flat, t[1]))
-    return "".join(n[1] if n[0] == "t" else flat(n[1]) for n in nodes)
+    return "".join(n[1] if n[0] == "t" else flat(n[1]) for n in nodes if n[0] != "f")
 
 
 # ---------------------------------------------------------------- where it stands in the scan

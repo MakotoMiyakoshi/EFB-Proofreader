@@ -23,6 +23,7 @@ def word(path, body, comments=""):
     ns = f'xmlns:w="{W}" xmlns:m="{M}"'
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("word/document.xml", f"<w:document {ns}><w:body>{body}</w:body></w:document>")
+        z.writestr("word/footnotes.xml", f'<w:footnotes {ns}><w:footnote w:type="separator" w:id="-1"/><w:footnote w:id="1"><w:p>{r(" 訳注: a remark")}</w:p></w:footnote></w:footnotes>')
         z.writestr("word/comments.xml", f"<w:comments {ns}>{comments}</w:comments>")
     return path
 
@@ -36,7 +37,7 @@ def book(tmp_path):
     frac = "<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>12</m:t></m:r></m:den></m:f></m:oMath>"
     body = (p("Heading1", r("1 Invented Things [orig. p. 1]"))
             + p("EFBBody", '<w:commentRangeStart w:id="0"/><w:commentRangeStart w:id="1"/>' + r(FIRST) + '<w:commentRangeEnd w:id="0"/><w:commentRangeEnd w:id="1"/>')
-            + p("EFBEquation", frac) + p("EFBBody", r(SECOND) + r("&lt;b&gt;x&lt;/b&gt;", "<w:i/>"))
+            + p("EFBEquation", frac) + p("EFBBody", r(SECOND) + r("&lt;b&gt;x&lt;/b&gt;", "<w:i/>") + '<w:r><w:footnoteReference w:id="1"/></w:r>')
             + p("Heading1", r("Appendix B Other Things [orig. p. 9]")) + p("EFBBody", r("Nothing here.")))
     path = word(tmp_path / "text.docx", body, comment(0, "原著者の訂正を反映", "旧: ten electrodes", "新: nine electrodes", "出典: nobody") + comment(1, "訳者の採否を反映(2000-01-01)", "旧: metal sphere → 新: wooden sphere", "理由: none"))
     doc = pymupdf.open()
@@ -55,7 +56,8 @@ def test_reading_keeps_text_notes_and_formulas(book):
     assert [n["kind"] for n in first["notes"]] == ["update", "decided"]
     assert [n[1] for n in first["body"] if 0 in n[-1]] == ["nine electrodes"] and [n[1] for n in first["body"] if 1 in n[-1]] == ["wooden sphere"] and original.plain(first["body"]) == FIRST
     assert eq["body"][0][1][1][0][0] == "mfrac"
-    assert second["body"][-1][:3] == ["t", "<b>x</b>", "i"]
+    assert second["body"][-2][:3] == ["t", "<b>x</b>", "i"] and second["body"][-1] == ["f", "1", [0]]
+    assert second["notes"] == [{"kind": "foot", "text": "a remark"}] and original.plain(second["body"]) == SECOND + "<b>x</b>"
 
 
 def test_every_paragraph_finds_its_page(book):

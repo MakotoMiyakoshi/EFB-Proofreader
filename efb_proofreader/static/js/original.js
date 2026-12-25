@@ -3,7 +3,7 @@ import { h, $, replace } from './dom.js';
 import { S } from './store.js';
 import { TAGS, ATTRS, NS } from './mathview.js';
 
-const KINDS = { update: '原著者の更新', reference: '文献の訂正', decided: '訳者の採否を反映', doubt: '要確認（未解決）', other: '注記' };
+const KINDS = { foot: '訳注', update: '原著者の更新', reference: '文献の訂正', decided: '訳者の採否を反映', doubt: '要確認（未解決）', other: '注記' };
 let shown = '';
 
 function maths([tag, kids, attrs]) {
@@ -17,6 +17,7 @@ function maths([tag, kids, attrs]) {
 }
 function inline(node, notes) {
   const refs = node[node.length - 1], has = (kind) => refs.some((n) => notes[n] && notes[n].kind === kind);
+  if (node[0] === 'f') return h('sup', { class: 'ot-ref', text: `注${node[1]}` });
   let el;
   if (node[0] === 'm') { el = document.createElementNS(NS, 'math'); el.append(maths(node[1])); } else {
     el = document.createTextNode(node[1]);
@@ -26,10 +27,11 @@ function inline(node, notes) {
   return has('decided') ? h('span', { class: 'ot-decided', title: '訳者の採否を反映した箇所。原書の画像とは違います' }, el) : el;
 }
 function block(b, hit) {
-  const updates = b.notes.filter((n) => n.kind === 'update'), rest = b.notes.filter((n) => n.kind !== 'update');
+  const updates = b.notes.filter((n) => n.kind === 'update'), feet = b.notes.filter((n) => n.kind === 'foot'), rest = b.notes.filter((n) => n.kind !== 'update' && n.kind !== 'foot');
   return h('div', { class: `ot-block is-${b.role}${hit ? ' is-hit' : ''}` },
     h(b.role === 'heading' ? 'h4' : 'p', { class: 'en', lang: 'en' }, b.body.map((n) => inline(n, b.notes))),
     updates.map((n) => h('p', { class: 'ot-note is-update' }, h('b', { text: KINDS.update }), h('span', { text: n.text }))),
+    feet.map((n) => h('p', { class: 'ot-note is-foot' }, h('b', { text: KINDS.foot }), h('span', { text: n.text }))),
     rest.length > 0 && h('details', { class: 'ot-note' }, h('summary', { text: `注記 ${rest.length}件` }), rest.map((n) => h('p', null, h('b', { text: KINDS[n.kind] }), h('span', { text: n.text })))));
 }
 

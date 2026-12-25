@@ -202,5 +202,6 @@ body[data-tabs=on] #top { flex-wrap: wrap; height: auto; row-gap: 0; min-height:
 .ot-block.is-hit { background: var(--accent-soft); border-left-color: var(--accent); } .ot-block.is-equation > p { text-align: center; } .ot-block.is-reference > p, .ot-block.is-caption > p, .ot-block.is-table > p { font-size: 13px; }
 .ot-block math { font-size: 1.1em; } .ot-block .mb { font-weight: 700; }
 .ot-new { background: #f4ead9; border-bottom: 2px solid var(--orange); }
+.ot-ref { color: var(--accent); margin-left: 1px; } .ot-note.is-foot { border-left: 3px solid var(--accent); padding-left: 7px; color: var(--ink); } .ot-note.is-foot b { color: var(--accent); }
 .ot-decided { border-bottom: 2px dotted var(--accent); }
 .ot-note { margin: 3px 0 0; font-size: 13px; color: var(--ink-2); white-space: pre-wrap; } .ot-note b { margin-right: 8px; } .ot-note p { margin: 2px 0; } .ot-note.is-update { border-left: 3px solid var(--orange); padding-left: 7px; color: var(--ink); } .ot-note.is-update b { color: var(--orange); }
