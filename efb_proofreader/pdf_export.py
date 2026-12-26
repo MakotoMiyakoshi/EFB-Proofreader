@@ -462,7 +462,8 @@ def note_text(op: AnnotOp, style: Style) -> str:
         return f"{SHEET_WORD} {op.id}"
     if op.op == "index":
         return "索引"
-    return ("照会：" if op.op == "query" else "回答：") + (op.new_text or op.popup)
+    # A query may ask or answer, so its wording stands alone; a reply always answers an existing comment.
+    return ("" if op.op == "query" else "回答：") + (op.new_text or op.popup)
 
 
 def main_contents(op: AnnotOp) -> str:
@@ -492,19 +493,22 @@ class Sheet:
     keep_off: np.ndarray | None = None  # ink with a clearance around it
 
 
-def measure(page: pymupdf.Page) -> Sheet:
+def measure(page: pymupdf.Page, middle: tuple[float, float] | None = None) -> Sheet:
+    """middle: left and right edge of the print when a single page stands in the middle of a wide sheet."""
     pix = page.get_pixmap(matrix=pymupdf.Matrix(S, S), alpha=False, annots=True, colorspace=pymupdf.csRGB)
     a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.stride)[:, : pix.width * 3].reshape(pix.height, pix.width, 3)
     ink = _ink(a)
     w, h = pix.width / S, pix.height / S
-    spread = w > h * 1.05
+    wide = w > h * 1.05
+    middle = middle if wide else None
+    spread = wide and middle is None
     halves = [(0.0, w / 2), (w / 2, w)] if spread else [(0.0, w)]
     leaves = []
     joined = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, int(16 * S)), np.uint8))
     rows = joined[int(0.1 * pix.height): int(0.9 * pix.height)]
     for x0, x1 in halves:
         cov = rows[:, int(x0 * S): int(x1 * S)].mean(axis=0)
-        leaves.append((x0, x1, *_type_area(cov, x0, x1)))
+        leaves.append((x0, x1, *(middle or _type_area(cov, x0, x1))))
     zeros = np.zeros_like(ink)
     return Sheet(w, h, ink, zeros.copy(), zeros.copy(), leaves)
 
@@ -561,6 +565,7 @@ class Note:
     label: str
     text: str
     quads: list[Quad]  # target in display space
+    ends: list[tuple[float, float]] | None = None  # lower and upper end of the slash through a single character
     brief: bool = False  # only the number and 別紙; the wording is given on the separate sheet
     leaf: int = 0
     chosen: Variant | None = None
@@ -791,6 +796,12 @@ def _margins(order: list[Note], sheet: Sheet, style: Style, fonts: Fonts) -> lis
     for li, (_, _, t0, t1) in enumerate(sheet.leaves):
         mine = [n for n in order if n.leaf == li]
         left, right = (m, t0 - channel, "right"), (t1 + channel, sheet.width - m, "left")
+        if not spread and min(t0, sheet.width - t1) > 120:  # room on both sides: every note on the side of its target
+            near = [n for n in mine if sum(pdfgeo.quads_bbox(n.quads)[0::2]) < t0 + t1]
+            rest = _column(near, sheet, *left, style, fonts, "outer")
+            other = _column([n for n in mine if n not in near], sheet, *right, style, fonts, "outer")
+            pending += _column(rest, sheet, *right, style, fonts, "outer") + _column(other, sheet, *left, style, fonts, "outer")
+            continue
         if spread:
             first, second = (left, None) if li == 0 else (right, None)
         else:
@@ -844,22 +855,26 @@ def _route(note: Note, sheet: Sheet) -> None:
     if is_frame:
         starts += [(top + f * height, 0.0) for f in np.linspace(0.05, 0.95, 19)]
     else:
-        starts += [(top - d, d) for d in np.arange(0.2, 5.01, 0.4)]
-        starts += [(bottom + d, d) for d in np.arange(0.2, 5.01, 0.4)]
+        beyond = pdfgeo.SLASH if note.ends else 0.0
+        starts += [(top - d, abs(d - beyond)) for d in np.arange(0.2, 5.01, 0.4)]
+        starts += [(bottom + d, abs(d - beyond)) for d in np.arange(0.2, 5.01, 0.4)]
     ink = cv2.dilate(sheet.ink.astype(np.uint8), np.ones((2, 2), np.uint8))
     used = cv2.dilate((sheet.lines | sheet.taken).astype(np.uint8), np.ones((5, 5), np.uint8))
     y0, off = (np.repeat(v, 9) for v in np.array(starts, float).T)
     turn = np.tile(np.linspace(-0.014, 0.014, 9), len(starts))  # scans are never perfectly straight
     one = np.ones_like(y0)
-    p0 = np.stack([xs * one, y0], axis=1)
-    p1 = np.stack([edge * one, y0 + (slope0 + turn) * (edge - xs)], axis=1)
+    x0 = np.where(y0 < top, note.ends[1][0], note.ends[0][0]) if note.ends else xs * one  # the slash itself leads out of the line
+    p0 = np.stack([x0, y0], axis=1)
+    p1 = np.stack([edge * one, y0 + (slope0 + turn) * (edge - x0)], axis=1)
     p2, p3 = np.stack([knee * one, ya * one], axis=1), np.stack([box_x * one, ya * one], axis=1)
     run = _sample(ink, p0, p1)
     tail = _sample(ink, p1, p2) + _sample(ink, p2[:1], p3[:1])
     crossing = _sample(used, p0, p1) + _sample(sheet.lines, p1, p2)
     k = int(np.argmin(6 * run + 3 * tail + 4 * crossing + 0.5 * off + 0.05 * np.abs(p1[:, 1] - ya) + 60 * np.abs(turn)))
     hook = []
-    if not is_frame:
+    if note.ends:
+        hook = [note.ends[1] if y0[k] < top else note.ends[0]]
+    elif not is_frame:
         hook = [(xs, bottom if note.op.op == "insert" and y0[k] > bottom else (top + bottom) / 2)]
     path = hook + [tuple(map(float, p[k])) for p in (p0, p1, p2, p3)]
     pts = [path[0]]
@@ -1018,6 +1033,9 @@ def _corners(q: Sequence[float]) -> list[tuple[float, float]]:
 def _draw_strike(pen: Pen, quads: Sequence[Quad], colour, width: float) -> None:
     """Line through the characters with a short bar at both ends, which shows exactly how far it goes."""
     pen.stroke(colour, width)
+    if ends := pdfgeo.slash(quads):
+        pen.line(ends)
+        return
     for i, q in enumerate(quads):
         ul, ur, ll, lr = _corners(q)
         pen.line([_mix(ul, ll, 0.5), _mix(ur, lr, 0.5)])
@@ -1236,8 +1254,11 @@ def _alias(w: Writer, wanted: int, real: int, sheet: int) -> None:
 
 
 def build(src_copy, out_path, ops: Sequence[AnnotOp], style=None, test_stamp: str | None = None, *,
-          now: datetime | None = None, verify: bool = True) -> BuildReport:
-    """Write ops into a new file. Raises ExportError and leaves nothing behind when anything is wrong."""
+          now: datetime | None = None, verify: bool = True, single: dict[int, Rect] | None = None) -> BuildReport:
+    """Write ops into a new file. Raises ExportError and leaves nothing behind when anything is wrong.
+
+    single: where the print stands on sheets that hold one page instead of two, by sheet number.
+    """
     t0 = time.time()
     src, out = Path(src_copy), Path(out_path)
     style = Style.of(style)
@@ -1254,7 +1275,7 @@ def build(src_copy, out_path, ops: Sequence[AnnotOp], style=None, test_stamp: st
         with open(tmp, "xb") as f:
             f.write(data)
         if ops or test_stamp:
-            _annotate(tmp, ops, style, test_stamp, now, report)
+            _annotate(tmp, ops, style, test_stamp, now, report, single or {})
         with open(tmp, "rb+") as f:
             os.fsync(f.fileno())
         written = tmp.read_bytes()
@@ -1318,7 +1339,7 @@ def _rename_new(tmp: Path, out: Path) -> None:
             time.sleep(0.1)
 
 
-def _annotate(path: Path, ops: Sequence[AnnotOp], style: Style, test_stamp: str | None, now: datetime, report: BuildReport) -> None:
+def _annotate(path: Path, ops: Sequence[AnnotOp], style: Style, test_stamp: str | None, now: datetime, report: BuildReport, single: dict[int, Rect]) -> None:
     doc = pymupdf.open(path, filetype="pdf")
     # Rendering can alter a document in memory (MuPDF adds missing parent links to the structure tree of
     # tagged files), and an incremental save would write that. Only this second handle is ever rendered.
@@ -1358,7 +1379,11 @@ def _annotate(path: Path, ops: Sequence[AnnotOp], style: Style, test_stamp: str 
         for sheet in range(1, len(geoms) + 1):
             mine = by_sheet.get(sheet, [])
             if mine or test_stamp:
-                _write_sheet(w, sheet, mine, geoms[sheet - 1], measure(view[sheet - 1]), test_stamp, report, existing)
+                g, middle = geoms[sheet - 1], None
+                if sheet in single:
+                    b = pdfgeo.quad_bbox(_display_quad(g, pdfgeo.rect_to_quad(single[sheet])))
+                    middle = (b[0], b[2])
+                _write_sheet(w, sheet, mine, g, measure(view[sheet - 1], middle), test_stamp, report, existing)
         report.fonts = w.finish()
         report.annotations = w.count
         report.sheets = sorted(by_sheet)
@@ -1395,9 +1420,12 @@ def _write_sheet(w: Writer, sheet: int, ops: list[AnnotOp], g: SheetGeom, area: 
         elif op.op == "equation" or not op.quads:
             r = op.rect or (pdfgeo.quads_bbox(op.quads) if op.quads else [op.caret[0] - 1, op.caret[1], op.caret[0] + 1, op.caret[2]])
             target = [pdfgeo.rect_to_quad(r)]
+            _shade(area.taken, _display_quad(g, target[0]), 3.0)  # a frame may stand in an empty margin: no note on top of it
         else:
             target = op.quads
-        notes[op.id] = Note(op, style.colour(op.op), (op.label or op.id).strip(), text, [_display_quad(g, q) for q in target])
+        ends = pdfgeo.slash(op.quads) if op.op in ("replace", "delete") else None
+        notes[op.id] = Note(op, style.colour(op.op), (op.label or op.id).strip(), text, [_display_quad(g, q) for q in target],
+                            sorted((pdfgeo.canon_to_display(g, *p) for p in ends), key=lambda p: -p[1]) if ends else None)
     area.lines[:] = False
     lost = layout(list(notes.values()), area, style, w.fonts)
     for n in lost:

@@ -953,7 +953,7 @@ def build_submission(rows: Iterable[dict], meta: dict, out_path: str | os.PathLi
         both = sum(r["where"] != "word_only" for r in items)
         return f"{len(items)} 件（PDF併記 {both}、別紙のみ {len(items) - both}）"
 
-    lines = ["件数：" + "、".join(f"{name} {count(items)}" for name, items in (("訂正", corrections), ("回答", answers), ("索引", index)) if items)] if chosen else []
+    lines = ["件数：" + "、".join(f"{name} {count(items)}" for name, items in (("訂正", corrections), ("照会・回答", answers), ("索引", index)) if items)] if chosen else []
     if full:
         lines.append("この一覧だけで全件を訂正できます。注釈入り PDF と併用するときは、「PDF併記」の訂正を二重に適用しないでください。")
     elif chosen:
@@ -965,7 +965,7 @@ def build_submission(rows: Iterable[dict], meta: dict, out_path: str | os.PathLi
     _front(document, meta, lines)
 
     widths = _scale([118, 160, 318, 318, 106], document.width)
-    sections = (("訂正", corrections, "現行", "訂正後"), ("照会への回答", answers, "対象の箇所", "回答"), ("索引に採る語", index, "紙面の語", "索引の見出し"))
+    sections = (("訂正", corrections, "現行", "訂正後"), ("照会・回答", answers, "対象の箇所", "照会・回答の文"), ("索引に採る語", index, "紙面の語", "索引の見出し"))
     chapters = _groups(chosen, meta)
     for chapter, _ in chapters:
         if chapter:

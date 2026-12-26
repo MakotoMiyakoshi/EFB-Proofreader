@@ -254,6 +254,36 @@ def test_strike_lands_on_the_characters_the_reader_sees(vector, tmp_path, sheet)
     assert r.notes[0].rect is not None
 
 
+@pytest.mark.parametrize("sheet", [1, 2, 3])
+def test_a_single_character_is_crossed_out_at_a_slant(vector, tmp_path, sheet):
+    """A level line would read as a part of the letter: an L turns into an H."""
+    src, pages = vector
+    q = pages[sheet - 1].word(20, 11, 1)
+    r = E.build(src, tmp_path / "s.pdf", [E.AnnotOp("S", "replace", sheet, [q], new_text="語")], None, None, now=NOW)
+    assert r.verify.ok, r.verify.failures()
+    a, b = (pymupdf.open(f)[sheet - 1].get_pixmap(dpi=288) for f in (src, tmp_path / "s.pdf"))
+    a, b = (np.frombuffer(x.samples, np.uint8).reshape(x.height, x.width, 3).astype(int) for x in (a, b))
+    blue = (b[:, :, 2] - b[:, :, 0] > 60) & (np.abs(a - b).max(axis=2) > 40)
+    # as displayed, character 11 of line 20 stands at x = 210 to 220, baseline 450
+    ys, xs = np.nonzero(blue[int(443 * 4): int(449 * 4), int(210.5 * 4): int(219.5 * 4)])
+    assert len(xs) > 20 and np.corrcoef(xs, ys)[0, 1] < -0.95
+
+
+def test_a_framed_place_beside_a_single_page_has_its_note_next_to_it(tmp_path):
+    """One page in the middle of a wide sheet: the notes belong beside that page, not at the edge of the paper."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=1000, height=700)
+    for y in range(120, 580, 16):
+        page.insert_text((290, y), "a line of print that runs across the middle of the sheet and ends here", fontsize=12.6)
+    doc.save(tmp_path / "one.pdf")
+    frame = [700.0, 300.0, 750.0, 340.0]
+    op = E.AnnotOp("Q", "query", 1, rect=frame, popup="このままで結構です。")
+    r = E.build(tmp_path / "one.pdf", tmp_path / "q.pdf", [op], None, None, now=NOW, single={1: [290.0, 50.0, 720.0, 640.0]})
+    note = r.notes[0]
+    assert r.verify.ok and note.text == "Q このままで結構です。" and by_name(tmp_path / "q.pdf")["EFBP-Q-frame"]["Subtype"] == "Square"
+    assert 0 < note.rect[0] - frame[2] < 60 and frame[1] - 20 < note.rect[1] < frame[3]  # beside the frame, not on top of it
+
+
 def test_stamp_is_on_every_sheet(scan, tmp_path):
     out = tmp_path / "t.pdf"
     r = E.build(scan[0], out, [E.AnnotOp("T", "delete", 1, [scan[1][0].word(3, 4, 2)])], None, "試験出力・返送不可", now=NOW)
@@ -320,9 +350,9 @@ def test_side_effects_of_rendering_never_reach_the_output(vector, tmp_path, monk
     """MuPDF completes the structure tree of some tagged files in memory while it renders them."""
     real = E.measure
 
-    def measure(page):
+    def measure(page, middle=None):
         page.parent.xref_set_key(page.xref, "Touched", "true")
-        return real(page)
+        return real(page, middle)
     monkeypatch.setattr(E, "measure", measure)
     r = E.build(vector[0], tmp_path / "o.pdf", [E.AnnotOp("K", "delete", 1, [vector[1][0].word(2, 5, 3)])], None, None, now=NOW)
     assert r.verify.ok and b"Touched" not in (tmp_path / "o.pdf").read_bytes()

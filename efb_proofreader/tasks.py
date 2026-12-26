@@ -458,10 +458,10 @@ def sha256(path: str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def build_pdf(src: str, out: str, ops: list[dict], style: dict, stamp: str | None) -> dict:
+def build_pdf(src: str, out: str, ops: list[dict], style: dict, stamp: str | None, single: dict | None = None) -> dict:
     from . import pdf_export
     try:
-        return pdf_export.build(src, out, [pdf_export.AnnotOp(**o) for o in ops], style, stamp).to_json()
+        return pdf_export.build(src, out, [pdf_export.AnnotOp(**o) for o in ops], style, stamp, single=single).to_json()
     except pdf_export.ExportError as e:
         return {"problems": e.problems}
 

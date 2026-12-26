@@ -43,6 +43,11 @@ def _landmark(a: dict) -> str:
     return f"紙面の上端から約{a['rect'][1] * 25.4 / 72:.0f} mm、左端から約{a['rect'][0] * 25.4 / 72:.0f} mm"
 
 
+def _framed(a: dict) -> bool:
+    """The place is an area framed by hand, not a run of characters."""
+    return (a.get("evidence") or {}).get("by") == "rectangle"
+
+
 def _plain(text: str) -> str:
     return "".join(c for c in text if c == "\n" or unicodedata.category(c) not in ("Cc", "Cs", "Co", "Cn"))
 
@@ -96,6 +101,8 @@ class Outputs:
             op["popup"] = f"別紙 {name}：{_plain(f['target'])}"
         if kind == "query":
             op["popup"] = _plain(f["target"])
+            if _framed(a):
+                op["quads"] = []
         if kind == "index":
             t = f["term"]
             op["popup"] = "索引：" + t.get("head", "") + (f"（{t['reading']}）" if t.get("reading") else "") + (f" {t['en']}" if t.get("en") else "")
@@ -105,15 +112,17 @@ class Outputs:
         return {"id": f"R{n['uid']:03d}", "label": f"R{n['uid']:03d}", "op": "reply", "sheet": n["sheet"], "quads": [], "rect": n["rect"], "popup": _plain(n["reply"])}
 
     def _rows(self, items: list[dict], notes: list[dict], crops: dict[int, str], names: dict[str, str]) -> list[dict]:
-        rows = []
+        rows, pages = [], {}
+        if sha := self.s.store.sources((items or notes)[0]["chapter"]).get("marked") if items or notes else None:
+            pages = {(lf["sheet"], lf["side"]): lf["printed"] for lf in self.s.store.leaves(sha)}  # may have been entered after the item was made
         for i in items:
             a = (i["anchors"].get("marked") or {}) if i["position"] == "verified" else {}  # an uncertain place is not stated
             f, kind, route = i["decision"]["final"], i["kind"], i["decision"]["route"]
             term = f.get("term") or {}
             text = f.get("target", "")
             rows.append({
-                "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet"), "side": a.get("side") or i["side"], "printed": a.get("printed") or i["printed"],
-                "line_no": a.get("line_no"), "landmark": i["locator"] or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"],
+                "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet"), "side": a.get("side") or i["side"], "printed": pages.get((a.get("sheet"), a.get("side"))) or a.get("printed") or i["printed"],
+                "line_no": a.get("line_no"), "landmark": i["locator"] or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"] or ("（PDFに枠で示した箇所）" if kind == "query" and a and _framed(a) and i["decision"]["route"] != "word" else ""),
                 "corrected": term.get("head", "") if kind == "index" else ("" if kind in ("query", "delete") else text),
                 "before": (i["before"] + i["quote"] if i["edge"] == "after" else i["before"]) if kind == "insert" else i["before"],
                 "after": (i["quote"] + i["after"] if i["edge"] == "before" else i["after"]) if kind == "insert" else i["after"],
@@ -122,7 +131,7 @@ class Outputs:
                 "equation": {"number": i["locator"] or "", "range": "", "symbol": "", "tex": f.get("tex", ""), "instruction": text, "image_path": crops.get(i["uid"])} if kind == "equation" else None,
                 "internal": {"全体での番号": i["id"], "位置": i["position"], "由来": i["source"], **({"読み": term.get("reading", ""), "英語": term.get("en", "")} if kind == "index" else {})}})
         for n in notes:
-            rows.append({"id": f"R{n['uid']:03d}", "kind": "reply", "chapter": n["chapter"], "sheet": n["sheet"], "side": n["side"], "printed": n["printed"], "line_no": None,
+            rows.append({"id": f"R{n['uid']:03d}", "kind": "reply", "chapter": n["chapter"], "sheet": n["sheet"], "side": n["side"], "printed": pages.get((n["sheet"], n["side"])) or n["printed"], "line_no": None,
                          "landmark": n["near_text"] or "", "english": "", "current": n["transcription"], "corrected": "", "before": "", "after": "", "reason": "", "priority": "",
                          "decision": "accepted" if n["status"] == "replied" else "pending", "reply": n["reply"], "where": "pdf+word", "equation": None, "internal": {}})
         return rows
@@ -203,7 +212,8 @@ class Outputs:
     def _pdf(self, job: Job, sha: str, part: Path, ops: list[dict], style: dict, stamp: str | None) -> dict:
         w = self.s.workers.batch
         src = self.s.copy_of(sha)
-        built = w.run("build_pdf", src, str(part), ops, style, stamp, timeout=600)
+        single = {lf["sheet"]: lf["rect"] for lf in self.s.store.leaves(sha) if lf["side"] == "single"}
+        built = w.run("build_pdf", src, str(part), ops, style, stamp, single, timeout=600)
         if built.get("problems"):
             raise StoreError("export_refused", "PDFを作れませんでした。" + " ".join(built["problems"][:5]), {"problems": built["problems"]}, 409)
         if built["source_sha256"] != sha:

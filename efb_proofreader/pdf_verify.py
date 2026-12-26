@@ -543,6 +543,9 @@ class _Run:
                 q = d.get("QuadPoints") or []
                 got = [c for k in range(0, len(q), 2) for c in pdfgeo.user_to_canon(g, q[k], q[k + 1])]
                 near(got, [c for quad in op.quads for c in quad], who)
+                if kind == "StrikeOut" and (ends := pdfgeo.slash(op.quads)):  # one character, crossed out at a slant
+                    near([c for seg in path for p in seg for c in p], [c for p in ends for c in p], who)
+                    continue
                 for quad in op.quads:  # what is drawn must start and end with the characters, measured along the text
                     a, b = np.array(quad[0:2]), np.array(quad[2:4])
                     size = float(np.hypot(*(b - a)))

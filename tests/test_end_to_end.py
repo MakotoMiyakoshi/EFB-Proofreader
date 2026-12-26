@@ -113,6 +113,11 @@ def test_selection_on_the_scan_becomes_a_correction(ready):
     assert abs(r[0] - c[1]) < 1 and abs(r[1] - c[2]) < 1.5
     box = s.new_item({"ch": "ch01", "kind": "query", "doc": src["marked"], "sheet": 2, "side": "left", "rect": [100, 100, 160, 130], "target": "確認してください", "accept": True})
     assert box["exportable"] and box["anchors"]["marked"]["rect"] == [100, 100, 160, 130]
+    out = Outputs(s)
+    assert out._op(box, "M1", src["marked"])["quads"] == [] and out._op(i, "M2", src["marked"])["quads"]  # drawn as a frame, not as a line
+    s.store.set_leaf(src["marked"], 2, "left", printed="前4")
+    row = out._rows([box], [], {}, {box["id"]: "M1"})[0]
+    assert row["printed"] == "前4" and row["current"]
 
 
 def test_a_crashing_worker_is_replaced(ready):
