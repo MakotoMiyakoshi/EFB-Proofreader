@@ -120,6 +120,20 @@ def test_selection_on_the_scan_becomes_a_correction(ready):
     assert row["printed"] == "前4" and row["current"]
 
 
+def test_bulk_accept_leaves_out_what_needs_a_look(ready):
+    s, *_ = ready
+    p = s.bulk("ch01")
+    pending = {i["uid"]: i for i in s.store.items("ch01") if i["decision"]["status"] == "pending"}
+    assert len(p["ready"]) + len(p["single"]) == len(pending) and all(pending[r["uid"]]["position"] in ("proposed", "verified") for r in p["ready"])
+    with pytest.raises(StoreError):
+        s.bulk_accept("ch01", [{"uid": 10 ** 6, "revision": 0, "anchor_revision": 1}])
+    if p["ready"]:
+        assert s.bulk_accept("ch01", p["ready"]) == {"accepted": len(p["ready"]), "left": 0}
+        now = {i["uid"]: i for i in s.store.items("ch01")}
+        assert all(now[r["uid"]]["exportable"] for r in p["ready"])
+        assert {i["id"] for i in now.values() if i["decision"]["status"] == "pending"} == {x["id"] for x in p["single"]}
+
+
 def test_a_crashing_worker_is_replaced(ready):
     import os
     s, *_ = ready

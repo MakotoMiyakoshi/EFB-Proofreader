@@ -3,7 +3,7 @@ import { h, $, replace } from './dom.js';
 import { api } from './api.js';
 import { S } from './store.js';
 import { dateTime } from './labels.js';
-import { pickFile, importFile, settleConflicts } from './importer.js';
+import { pickFile, importFile, settleConflicts, bulkAccept } from './importer.js';
 import { sheetMapDialog } from './sheetmap.js';
 import { backupNow, restoreDialog, settingsDialog, diagnosticsDialog, quit, indexTarget } from './tools.js';
 
@@ -18,7 +18,8 @@ function chapterRows(c) {
   const span = 15, go = (text, mode, cls = 'btn') => h('button', { type: 'button', class: cls, text, 'aria-label': `${c.title}の${text}を開く`, onclick: () => actions.open(c.ch, mode) });
   return [h('tr', { class: ok ? 'ch' : 'ch is-empty' },
     h('th', { scope: 'row' }, h('b', { text: c.title }), ok ? h('button', { type: 'button', class: 'link small', title: '校閲入りと清刷りの面の対応、印刷頁を確かめる', 'aria-label': `${c.title}の面の対応`, text: `${matched}${reg.weak ? `（弱い${reg.weak}面）` : ''}`, onclick: async () => { if (await sheetMapDialog(c.ch, c.title)) await actions.reload(); } }) : h('span', { class: 'dim small', text: 'PDFがそろっていません' })),
-    h('td', { class: 'go' }, ok && [go('校正', 'proof', 'btn primary'), go('朱書き', 'notes'), go('索引', 'index'), go('出力', 'output')]),
+    h('td', { class: 'go' }, ok && [go('校正', 'proof', 'btn primary'), go('朱書き', 'notes'), go('索引', 'index'), go('出力', 'output'),
+      i.pending > 0 && h('button', { type: 'button', class: 'btn', text: 'まとめて採用', 'aria-label': `${c.title}の候補をまとめて採用`, onclick: async () => { if (await bulkAccept(c.ch, c.title)) await actions.reload(); } })]),
     num(i.pending, 'todo'), num(i.held, 'todo'), num(i.accepted), num(i.rejected), num(n.open, 'todo'), num(n.needs_reply, 'todo'), num(unplaced, 'todo'),
     h('td', { class: 'num', title: `見出し語 ${x.accepted}件、対象 ${x.pages}頁、マーク ${x.marks}か所` }, rate.toFixed(2), h('span', { class: 'dim small', text: x.pages ? (rate < lo ? `目安${lo}〜${hi}より少ない` : rate > hi ? `目安${lo}〜${hi}より多い` : '目安の範囲') : '' })), num(x.marks),
     h('td', { class: `num out${c.counts.exportable ? '' : ' is-zero'}`, text: String(c.counts.exportable) }), num(c.counts.blocked, 'bad'),

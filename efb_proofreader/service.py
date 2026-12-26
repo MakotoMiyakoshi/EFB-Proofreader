@@ -19,7 +19,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Callable
 
-from . import __version__, backup, importer
+from . import __version__, backup, importer, pdfgeo
 from .config import Workspace, write_atomic
 from .store import Store, StoreError, now, payload_sha
 from .workers import Workers
@@ -515,6 +515,46 @@ class Service:
             return importer.to_payload(raw)
         except ValidationError as e:
             raise StoreError("bad_item", " ".join(importer._messages(e))) from e
+
+    def bulk(self, ch: str) -> dict:
+        """Pending items that can be accepted together, and those that have to be looked at one by one, with the reason."""
+        marks: dict[int, list] = {}
+        for n in self.store.notes(ch):
+            if n["kind"] not in ("stamp", "crossed_out"):
+                marks.setdefault(n["sheet"], []).extend(n.get("parts") or [n["rect"]])
+        ready, single = [], []
+        for i in self.store.items(ch):
+            if i["decision"]["status"] != "pending":
+                continue
+            m = i["anchors"].get("marked") or {}
+            boxes = [pdfgeo.quad_bbox(q) for q in m.get("quads") or []]
+            if i["decision"]["needs_recheck"]:
+                why = "見直しが必要です"
+            elif i["position"] not in ("proposed", "verified"):
+                why = "位置を紙面で確かめてください"
+            elif any(min(b[2], r[2]) - max(b[0], r[0]) > 1 and min(b[3], r[3]) - max(b[1], r[1]) > 1 for b in boxes for r in marks.get(m["sheet"], [])):
+                why = "校閲者の書き込みと重なっています"
+            else:
+                ready.append({"uid": i["uid"], "revision": i["decision"]["revision"], "anchor_revision": m["revision"]})
+                continue
+            single.append({"id": i["id"], "printed": i["printed"], "why": why})
+        return {"ready": ready, "single": single}
+
+    def bulk_accept(self, ch: str, wanted: list[dict], session: str | None = None) -> dict:
+        """Accept what the user has confirmed; anything that changed since then is left alone."""
+        allowed = {(r["uid"], r["revision"], r["anchor_revision"]) for r in self.bulk(ch)["ready"]}
+        chosen = [r for r in wanted if (r.get("uid"), r.get("revision"), r.get("anchor_revision")) in allowed]
+        if not chosen:
+            raise StoreError("nothing", "まとめて採用できる候補がありません。画面を読み込み直してください。", None, 409)
+        self.backup("bulk")
+        done = 0
+        for r in chosen:
+            try:
+                self.store.decide(r["uid"], "accept", r["revision"], seen={"anchor_revision": r["anchor_revision"], "by": "bulk"}, session=session)
+                done += 1
+            except StoreError as e:
+                self.log.write("bulk_skipped", uid=r["uid"], code=e.code)
+        return {"accepted": done, "left": len(wanted) - done}
 
     def move_anchor(self, uid: int, body: dict) -> dict:
         it = self.store.item(uid)

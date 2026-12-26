@@ -242,6 +242,16 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         b = await body(r, NoteChange)
         return {"note": await call(lambda: s.store.set_note(r.path_params["uid"], b["revision"], b["status"], b["transcription"], b["reply"], session=_session(r)))}
 
+    async def bulk(r):
+        return await call(s.bulk, r.path_params["ch"])
+
+    async def bulk_accept(r):
+        b = await body(r)
+        rows = b.get("items")
+        if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+            raise StoreError("bad_request", "指定が正しくありません。")
+        return await call(lambda: s.bulk_accept(r.path_params["ch"], rows, session=_session(r)))
+
     async def undo(r):
         b = await body(r)
         eid = b.get("event_id")
@@ -372,6 +382,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         Route("/api/math", api(math), methods=["POST"]),
         Route("/api/import/preview", api(import_preview), methods=["POST"]), Route("/api/import/commit", api(import_commit), methods=["POST"]),
         Route("/api/conflicts/{cid:int}", api(resolve_conflict), methods=["POST"]), Route("/api/jobs/{jid}", api(job)),
+        Route("/api/chapters/{ch}/bulk", api(bulk), methods=["GET"]), Route("/api/chapters/{ch}/bulk", api(bulk_accept), methods=["POST"]),
         Route("/api/chapters/{ch}/output", api(output)), Route("/api/exports", api(exports), methods=["GET"]), Route("/api/exports", api(export), methods=["POST"]),
         Route("/api/exports/{xid:int}/file", api(export_file)), Route("/api/exports/{xid:int}/thumb/{n:int}", api(export_thumb)),
         Route("/api/exports/{xid:int}/reveal", api(reveal), methods=["POST"]),

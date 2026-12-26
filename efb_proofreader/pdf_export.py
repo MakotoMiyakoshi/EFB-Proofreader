@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 import pymupdf
 
-from . import pdfgeo
+from . import pdfgeo, strokes
 from .pdfgeo import Quad, Rect, SheetGeom
 
 OPS = ("replace", "delete", "insert", "equation", "index", "query", "reply")
@@ -855,7 +855,7 @@ def _route(note: Note, sheet: Sheet) -> None:
     if is_frame:
         starts += [(top + f * height, 0.0) for f in np.linspace(0.05, 0.95, 19)]
     else:
-        beyond = pdfgeo.SLASH if note.ends else 0.0
+        beyond = strokes.SLASH if note.ends else 0.0
         starts += [(top - d, abs(d - beyond)) for d in np.arange(0.2, 5.01, 0.4)]
         starts += [(bottom + d, abs(d - beyond)) for d in np.arange(0.2, 5.01, 0.4)]
     ink = cv2.dilate(sheet.ink.astype(np.uint8), np.ones((2, 2), np.uint8))
@@ -1033,7 +1033,7 @@ def _corners(q: Sequence[float]) -> list[tuple[float, float]]:
 def _draw_strike(pen: Pen, quads: Sequence[Quad], colour, width: float) -> None:
     """Line through the characters with a short bar at both ends, which shows exactly how far it goes."""
     pen.stroke(colour, width)
-    if ends := pdfgeo.slash(quads):
+    if ends := strokes.slash(quads):
         pen.line(ends)
         return
     for i, q in enumerate(quads):
@@ -1423,7 +1423,7 @@ def _write_sheet(w: Writer, sheet: int, ops: list[AnnotOp], g: SheetGeom, area: 
             _shade(area.taken, _display_quad(g, target[0]), 3.0)  # a frame may stand in an empty margin: no note on top of it
         else:
             target = op.quads
-        ends = pdfgeo.slash(op.quads) if op.op in ("replace", "delete") else None
+        ends = strokes.slash(op.quads) if op.op in ("replace", "delete") else None
         notes[op.id] = Note(op, style.colour(op.op), (op.label or op.id).strip(), text, [_display_quad(g, q) for q in target],
                             sorted((pdfgeo.canon_to_display(g, *p) for p in ends), key=lambda p: -p[1]) if ends else None)
     area.lines[:] = False

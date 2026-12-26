@@ -607,7 +607,7 @@ class Store:
                         raise StoreError("other_version", "この候補は別の版の清刷りに対するものです。現在の版で位置と文言を確かめるまで採用できません。", {"candidate": payload["document"][:12]}, 409)
                     m = before["anchors"].get("marked")
                     if m and seen and seen.get("anchor_revision") == m["revision"] and m["document_sha"] == src.get("marked") and m["status"] == "proposed":
-                        c.execute("UPDATE anchors SET status='verified', evidence=json_set(evidence, '$.verified_by', 'accept', '$.verified_at', ?) WHERE item_uid=? AND doc='marked'", (now(), uid))
+                        c.execute("UPDATE anchors SET status='verified', evidence=json_set(evidence, '$.verified_by', ?, '$.verified_at', ?) WHERE item_uid=? AND doc='marked'", (str(seen.get("by") or "accept"), now(), uid))
                 c.execute("UPDATE decisions SET status=?, edited=?, final=?, route=?, needs_recheck=?, based_on=?, revision=revision+1, updated_at=? WHERE item_uid=?",
                           (status, int(edited), dumps(new_final), route or d["route"], recheck,
                            dumps({k: src[k] for k in ("clean", "marked") if k in src} if status == "accepted" and action != "route" else d["based_on"]), now(), uid))

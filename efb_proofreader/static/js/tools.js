@@ -8,7 +8,7 @@ import { dateTime } from './labels.js';
 const CLOSE = [{ label: '閉じる', value: null, primary: true }];
 const failed = (title, e) => dialog({ title, body: h('p', { text: e.message }), actions: CLOSE });
 const size = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
-const WHY = { manual: '手動', auto: '自動', import: '取り込みの前', export: '出力の前', restore: '復元の前', exit: '終了時', migrate: '更新の前' };
+const WHY = { manual: '手動', bulk: 'まとめて採用の前', auto: '自動', import: '取り込みの前', export: '出力の前', restore: '復元の前', exit: '終了時', migrate: '更新の前' };
 
 export async function backupNow() {
   try { const r = await api.backup(); await dialog({ title: 'バックアップしました', body: [h('p', { class: 'path', text: r.name }), h('p', { class: 'dim path', text: r.folder })], actions: CLOSE }); } catch (e) { await failed('バックアップできませんでした', e); }
