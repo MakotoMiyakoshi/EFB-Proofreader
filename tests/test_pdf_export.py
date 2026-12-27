@@ -135,6 +135,7 @@ def all_kinds(p: Page, sheet: int, prefix: str) -> list[E.AnnotOp]:
         E.AnnotOp(prefix + "6", "query", sheet, [p.word(n + 3, 4, 4)], popup="前の章と表記が違います。どちらにそろえますか。"),
         E.AnnotOp(prefix + "7", "reply", sheet, rect=pdfgeo.quad_bbox(p.word(n + 8, 4, 4)), popup="ご指摘のとおりです。"),
         E.AnnotOp(prefix + "8", "replace", sheet, [p.word(n + 12, 27, 3), p.word(n + 13, 0, 2)], new_text="二行にまたがる語"),
+        E.AnnotOp(prefix + "9", "underline", sheet, [p.word(16, 4, 5)]),
     ]
 
 
@@ -188,7 +189,7 @@ def test_every_kind_is_written_and_verified(good):
     assert r.verify.ok, r.verify.failures()
     assert r.incremental and r.prefix_ok
     assert out.read_bytes().startswith(src.read_bytes())
-    assert r.per_op == {"replace": 4, "delete": 2, "insert": 2, "index": 2, "equation": 2, "query": 2, "reply": 2}
+    assert r.per_op == {"replace": 4, "delete": 2, "insert": 2, "underline": 2, "index": 2, "equation": 2, "query": 2, "reply": 2}
     assert sorted(r.needs_sheet) == ["A5", "B5"]
     assert [p for p in out.parent.iterdir()] == [out]
     json.dumps(r.to_json(), ensure_ascii=False)

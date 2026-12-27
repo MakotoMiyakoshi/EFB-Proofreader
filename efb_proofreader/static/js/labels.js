@@ -1,6 +1,7 @@
 // Every state has a word and a mark of its own; colour only repeats what they say.
 export const KIND = {
   replace: { label: '置換', shape: 'strike-caret' }, delete: { label: '削除', shape: 'strike' }, insert: { label: '挿入', shape: 'caret' },
+  underline: { label: '下線', shape: 'underline' },
   equation: { label: '数式', shape: 'frame' }, query: { label: '照会', shape: 'wave' }, index: { label: '索引', shape: 'box' }, reply: { label: '返信', shape: 'wave' },
 };
 export const STATUS = {

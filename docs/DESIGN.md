@@ -119,7 +119,7 @@ def read_annotations(path) -> list[ExistingAnnot]        # type, contents, autho
 ```python
 @dataclass
 class AnnotOp:
-    id: str; op: str            # replace|delete|insert|equation|index|query|reply
+    id: str; op: str            # replace|delete|insert|underline|equation|index|query|reply
     sheet: int; quads: list; caret: tuple|None; rect: Rect|None
     new_text: str; popup: str; callout: str
 def build(src_copy, out_path, ops, style, test_stamp: str|None) -> BuildReport   # appended update on a copy; the source bytes stay a prefix of the output

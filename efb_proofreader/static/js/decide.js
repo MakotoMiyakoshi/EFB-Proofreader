@@ -37,7 +37,7 @@ function advance(uid) {
   if (!openNext(uid)) { emit('current'); if (message) toast(`${message}　未処理はもうありません。`); }
 }
 
-export const describe = (final, item) => (item.kind === 'delete' ? '（削除）' : item.kind === 'index' ? [final.term && final.term.head, final.term && final.term.reading, final.term && final.term.en].filter(Boolean).join('／') : final.target || '（空）');
+export const describe = (final, item) => (item.kind === 'delete' ? '（削除）' : item.kind === 'underline' ? '（下線を引く）' : item.kind === 'index' ? [final.term && final.term.head, final.term && final.term.reading, final.term && final.term.en].filter(Boolean).join('／') : final.target || '（空）');
 const version = (title, status, wording, when) => h('section', null, h('h3', { text: title }), h('p', null, h('b', { text: status })), h('p', { class: 'jp', text: wording }), h('p', { class: 'dim', text: when }));
 const CHOICES = [{ label: '保存されている版を残す', value: 'theirs' }, { label: 'この画面の版で保存', value: 'mine', primary: true }];
 

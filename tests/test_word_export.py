@@ -312,3 +312,10 @@ def test_rows_and_meta_are_not_changed_and_report_is_plain(tmp_path):
     report, path = submit(tmp_path, rows, meta)
     assert rows == before and "2030-01-02" in words(body(path))
     assert json.loads(json.dumps(report.to_json()))["ids"] == ["A1", "A2"]
+
+
+def test_underlining_is_an_instruction_and_not_a_change(tmp_path):
+    r, out = submit(tmp_path, [row("U1", "underline", current="強調する語", corrected="")])
+    assert r.ids == ["U1"] and not r.excluded
+    text = words(body(out))
+    assert text.count("強調する語") >= 2 and "〔下線を引く〕" in text and "〔削除〕" not in text

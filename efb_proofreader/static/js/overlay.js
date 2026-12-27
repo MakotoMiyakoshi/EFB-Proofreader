@@ -25,6 +25,7 @@ export function drawItem(group, item, anchor, current) {
   if (item.kind === 'index') rects.forEach((r) => g.append(box(r, 0.8)));
   else if (item.kind === 'equation' || (manual && item.kind !== 'insert')) rects.forEach((r) => g.append(box(r, 2.4)));
   else if (item.kind === 'query') rects.forEach((r) => g.append(wave(r)));
+  else if (item.kind === 'underline') rects.forEach((r) => g.append(line(r[0], r[3] + 1, r[2], r[3] + 1)));
   else if (item.kind === 'insert') {
     const x = anchor.caret ? anchor.caret[0] : item.edge === 'before' ? first[0] : last[2], r = item.edge === 'before' ? first : last;
     g.append(line(x, r[1] - 1, x, r[3] + 0.6), wedge(x, r[3] + 0.6));
@@ -49,6 +50,7 @@ export function sample(kind) {
   if (kind === 'index') body.append(box(r, 0));
   else if (kind === 'equation') body.append(box(r, 1.4));
   else if (kind === 'query') body.append(wave([3, 3, 21, 8]));
+  else if (kind === 'underline') body.append(line(3, 13, 21, 13));
   else if (kind === 'insert') body.append(line(12, 2, 12, 10), wedge(12, 10));
   else { body.append(line(3, 8, 21, 8)); if (kind === 'replace') body.append(wedge(19, 9.4)); }
   return s('svg', { class: 'sample', viewBox: '0 0 24 16', width: 24, height: 16, 'aria-hidden': 'true' }, body);

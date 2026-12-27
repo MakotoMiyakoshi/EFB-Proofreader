@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -19,28 +20,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 APPLICATION_ID = 0x45464250  # "EFBP"
 
-KINDS = ("replace", "delete", "insert", "equation", "query", "index")
+KINDS = ("replace", "delete", "insert", "underline", "equation", "query", "index")  # underline: the wording stays, a line is added
 STATUSES = ("pending", "accepted", "rejected", "held")
 ROUTES = ("both", "pdf", "word")
 POSITIONS = ("missing", "ambiguous", "proposed", "verified")
 NOTE_STATUSES = ("open", "agreed", "needs_reply", "replied", "reference", "held", "rejected")  # rejected: no remark, out of the list
 ACTIONS = {"accept": "accepted", "reject": "rejected", "hold": "held", "reset": "pending", "edit": None, "route": None}
-
-NOTES_TABLE = """(
-  uid INTEGER PRIMARY KEY,
-  ch TEXT NOT NULL REFERENCES chapters(ch),
-  document_sha TEXT NOT NULL, sheet INTEGER NOT NULL, side TEXT, printed TEXT,
-  origin TEXT NOT NULL CHECK(origin IN ('ink', 'annotation', 'user')),
-  colour TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'remark',
-  rect TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', fingerprint TEXT NOT NULL,
-  gone INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'agreed', 'needs_reply', 'replied', 'reference', 'held', 'rejected')),
-  transcription TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '',
-  revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT,
-  UNIQUE(document_sha, fingerprint)) STRICT"""
 
 SCHEMA = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
@@ -85,7 +73,7 @@ CREATE TABLE items(
   uid INTEGER PRIMARY KEY,
   project TEXT NOT NULL, ext_id TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
   ch TEXT NOT NULL REFERENCES chapters(ch),
-  kind TEXT NOT NULL CHECK(kind IN ('replace', 'delete', 'insert', 'equation', 'query', 'index')),
+  kind TEXT NOT NULL CHECK(kind IN ('replace', 'delete', 'insert', 'underline', 'equation', 'query', 'index')),
   origin TEXT NOT NULL CHECK(origin IN ('import', 'user', 'suggestion')),
   source TEXT NOT NULL, priority TEXT NOT NULL CHECK(priority IN ('A', 'B', 'C')),
   document_sha TEXT NOT NULL,
@@ -122,7 +110,18 @@ CREATE TABLE anchors(
   revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL,
   PRIMARY KEY(item_uid, doc)) STRICT;
 
-CREATE TABLE notes""" + NOTES_TABLE + """;
+CREATE TABLE notes(
+  uid INTEGER PRIMARY KEY,
+  ch TEXT NOT NULL REFERENCES chapters(ch),
+  document_sha TEXT NOT NULL, sheet INTEGER NOT NULL, side TEXT, printed TEXT,
+  origin TEXT NOT NULL CHECK(origin IN ('ink', 'annotation', 'user')),
+  colour TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'remark',
+  rect TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', fingerprint TEXT NOT NULL,
+  gone INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'agreed', 'needs_reply', 'replied', 'reference', 'held', 'rejected')),
+  transcription TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT,
+  UNIQUE(document_sha, fingerprint)) STRICT;
 CREATE INDEX notes_ch ON notes(ch, sheet);
 
 CREATE TABLE exports(
@@ -243,20 +242,16 @@ class Store:
             self._upgrade(version)
 
     def _upgrade(self, version: int) -> None:
-        """Version 2 knows rejected editor marks. The file as it was is kept beside the new one."""
+        """Version 2 knows rejected editor marks, version 3 underlining. The file as it was is kept beside the new one."""
         self.snapshot_to(self.path.with_name(f"{self.path.stem}.schema{version}-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"))
         c = self._conn
         c.execute("PRAGMA foreign_keys=OFF")  # has no effect inside a transaction
         try:
             c.execute("BEGIN IMMEDIATE")
-            rows = [tuple(r) for r in c.execute("SELECT * FROM notes ORDER BY uid")]
-            names = ", ".join(r["name"] for r in c.execute("PRAGMA table_info(notes)"))
-            c.execute(f"CREATE TABLE notes_new{NOTES_TABLE}")
-            c.execute(f"INSERT INTO notes_new({names}) SELECT {names} FROM notes")
-            c.execute("DROP TABLE notes")
-            c.execute("ALTER TABLE notes_new RENAME TO notes")
-            c.execute("CREATE INDEX notes_ch ON notes(ch, sheet)")
-            if [tuple(r) for r in c.execute("SELECT * FROM notes ORDER BY uid")] != rows or c.execute("PRAGMA foreign_key_check").fetchall():
+            for table, since in (("notes", 2), ("items", 3)):
+                if version < since:
+                    self._rebuild(c, table)
+            if c.execute("PRAGMA foreign_key_check").fetchall():
                 raise StoreError("upgrade_failed", "記録を新しい形式に移せませんでした。記録は元のままです。", None, 500)
             c.execute("UPDATE meta SET value=? WHERE key='schema'", (str(SCHEMA_VERSION),))
             c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -267,6 +262,23 @@ class Store:
             raise
         finally:
             c.execute("PRAGMA foreign_keys=ON")
+
+    @staticmethod
+    def _rebuild(c: sqlite3.Connection, table: str) -> None:
+        """Give a table the definition of SCHEMA, with every row as it is, its indexes and its triggers."""
+        make = _split_sql(SCHEMA)
+        create = next(s for s in make if s.lstrip().startswith(f"CREATE TABLE {table}("))
+        rows = [tuple(r) for r in c.execute(f"SELECT * FROM {table} ORDER BY uid")]
+        names = ", ".join(r["name"] for r in c.execute(f"PRAGMA table_info({table})"))
+        c.execute(create.replace(f"CREATE TABLE {table}(", f"CREATE TABLE {table}_new(", 1))
+        c.execute(f"INSERT INTO {table}_new({names}) SELECT {names} FROM {table}")
+        c.execute(f"DROP TABLE {table}")
+        c.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+        for s in make:
+            if re.match(rf"\s*CREATE (INDEX|TRIGGER)\b[^;]*? ON {table}\b", s):
+                c.execute(s)
+        if [tuple(r) for r in c.execute(f"SELECT * FROM {table} ORDER BY uid")] != rows:
+            raise StoreError("upgrade_failed", "記録を新しい形式に移せませんでした。記録は元のままです。", None, 500)
 
     def close(self) -> None:
         conn = getattr(self, "_conn", None)
@@ -989,6 +1001,8 @@ def check_final(payload: dict, final: dict) -> None:
         raise StoreError("empty_target", "訂正文が空です。文言を入れてから採用してください。")
     if kind == "replace" and target == payload.get("quote"):
         raise StoreError("no_change", "訂正文が現行訳と同じです。")
+    if kind == "underline" and target:
+        raise StoreError("underline_with_text", "下線の候補に訂正文が入っています。文も直す場合は、置換の候補を作ってください。")
     if kind == "delete" and target:
         raise StoreError("delete_with_text", "削除の候補に訂正文が入っています。置換にする場合は、新しい候補を作ってください。")
 

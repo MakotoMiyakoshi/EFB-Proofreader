@@ -9,7 +9,7 @@ template), so nothing from a template, an earlier author or this computer can be
 
 Row (dict). Keys marked * are never read by build_submission.
     id          str, required, unique
-    kind        "replace" | "delete" | "insert" | "equation" | "index" | "query" | "reply", required
+    kind        "replace" | "delete" | "insert" | "underline" | "equation" | "index" | "query" | "reply", required
     kind_label  str, shown to the reader; default is the Japanese name of `kind`
     chapter     str, optional: "ch05" or a label such as "第5章"; default is meta["chapter_title"] or meta["chapter"]
     sheet       int | None, 1-based PDF page of the proof
@@ -19,7 +19,7 @@ Row (dict). Keys marked * are never read by build_submission.
     landmark    str, unique landmark when there is no line number ("図の説明文")
     english   * str, English original
     current     str, wording on the proof now (kind "insert": empty; "index": the word on the page)
-    corrected   str, final wording (kind "delete": empty; "index": heading for the index)
+    corrected   str, final wording (kinds "delete" and "underline": empty; "index": heading for the index)
     before, after   str, unchanged text around the place; shown in grey as context
     reason    * str
     priority  * str
@@ -80,7 +80,7 @@ _NSMAP = {"w": W, "r": R, "m": math_omml.OMML_NS, "wp": WP, "a": A, "pic": PIC}
 
 TEST_MARK = "試験出力・返送不可"
 INTERNAL_MARK = "内部資料・出版社へ送らない"
-KIND_LABELS = {"replace": "置換", "delete": "削除", "insert": "挿入", "equation": "数式", "index": "索引", "query": "照会", "reply": "回答"}
+KIND_LABELS = {"replace": "置換", "delete": "削除", "insert": "挿入", "underline": "下線", "equation": "数式", "index": "索引", "query": "照会", "reply": "回答"}
 DECISION_LABELS = {"pending": "未判定", "accepted": "採用", "rejected": "却下", "held": "保留"}
 WHERE_LABELS = {"pdf+word": "PDF併記", "word_only": "別紙のみ", "pdf": "PDF併記"}
 SIDE_LABELS = {"left": "左", "right": "右", "single": "片頁"}
@@ -726,6 +726,7 @@ def _styles() -> etree._Element:
         style("Closing", "Closing Line", _w("w:pPr", spacing(160, 0, 330), _w("w:jc", val="right"))),
         # The changed part must be visible in black and white too, so shape comes first and shading second.
         style("Added", "Changed New", _w("w:rPr", _w("w:u", val="double"), shade("D9E8FB")), kind="character", based="DefaultParagraphFont"),
+        style("Underlined", "Underlined", _w("w:rPr", _w("w:u", val="single")), kind="character", based="DefaultParagraphFont"),
         style("Removed", "Changed Old", _w("w:rPr", _w("w:strike"), shade("FBE3E0")), kind="character", based="DefaultParagraphFont"),
         style("Context", "Context", _w("w:rPr", _w("w:color", val="5F6570")), kind="character", based="DefaultParagraphFont"),
         style("Direction", "Direction", _w("w:rPr", fonts(GOTHIC, LATIN_SANS), _w("w:b"), *size(SMALL_HALF_POINTS)), kind="character", based="DefaultParagraphFont"),
@@ -798,6 +799,9 @@ class _Renderer:
         if kind in ("query", "reply"):
             return ([_p("TableText", *self.context(row, _runs(current)))] if current or row.get("before") or row.get("after") else [],
                     [_p("TableText", *_runs(corrected))] if corrected else [])
+        if kind == "underline":
+            return ([_p("TableText", *self.context(row, _runs(current)))],
+                    [_p("TableText", *self.context(row, _runs(current, "Underlined") + _runs("〔下線を引く〕", "Direction")))])
         if kind == "index":
             return [_p("TableText", *self.context(row, _runs(current)))], [_p("TableText", *_runs(corrected))]
         if kind == "equation":
@@ -960,6 +964,8 @@ def build_submission(rows: Iterable[dict], meta: dict, out_path: str | os.PathLi
         lines.append("「PDF併記」は注釈入り PDF にも同じ内容があります（二重に適用しないでください）。「別紙のみ」はこの一覧にだけあります。")
     if corrections:
         lines.append("取消線は削る部分、二重下線は新しい部分、灰色の文字は前後の文です。線と網かけは変更箇所の目印で、組版の指定ではありません。")
+    if any(r["kind"] == "underline" for r in corrections):
+        lines.append("ただし、種別が「下線」で〔下線を引く〕とある項目は、文はそのままで、その語句に実際に下線を引く指定です。")
     if any(r.get("line_no") is not None for r in chosen):
         lines.append("行は、各頁の本文の上から数えた行です（柱とノンブルは数えません）。")
     _front(document, meta, lines)
@@ -1022,6 +1028,8 @@ def _not_submittable(row: dict, full: bool) -> str:
         return "" if equation.get("tex") or equation.get("instruction") else "完成した式も指示文もありません。"
     if kind == "delete":
         return "" if row.get("current") else "削除する語句がありません。"
+    if kind == "underline":
+        return "" if row.get("current") else "下線を引く語句がありません。"
     if not row.get("corrected"):
         return "訂正後の文が空です。"
     if kind in ("replace", "index") and not row.get("current"):

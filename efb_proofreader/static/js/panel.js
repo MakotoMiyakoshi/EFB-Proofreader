@@ -37,6 +37,11 @@ export function setDraft(item, final) {
 const isMessage = (kind) => kind === 'query' || kind === 'equation'; // their text speaks about the passage and never replaces it
 function changeView(item, final) {
   if (isMessage(item.kind)) return [row('現行', h('p', { class: 'jp' }, item.before && h('span', { class: 'ctx', text: item.before }), item.quote ? h('mark', { text: item.quote }) : h('span', { class: 'ctx', text: '（矩形で囲んだ箇所）' }), item.after && h('span', { class: 'ctx', text: item.after })))];
+  if (item.kind === 'underline') {
+    const shown = (mark) => h('p', { class: 'jp' }, h('span', { class: 'ctx', text: item.before }), h(mark ? 'u' : 'span', { text: item.quote }), h('span', { class: 'ctx', text: item.after }));
+    const next = shown(true); next.id = 'next-line';
+    return [row('現行', shown(false)), row('下線を引く', next)];
+  }
   const parts = item.kind === 'insert' ? [{ op: 'ins', text: final.target }] : diffChars(item.quote, item.kind === 'delete' ? '' : final.target);
   const side = (skip) => parts.filter((p) => p.op !== skip).map((p) => (p.op === 'same' ? p.text : h(p.op === 'del' ? 'del' : 'ins', { text: p.text })));
   const ctx = (t) => t && h('span', { class: 'ctx', text: t });
@@ -111,7 +116,7 @@ export function renderPanel() {
   };
   const input = index
     ? termFields('term', () => finalOf(item).term, (term) => { setDraft(item, { ...finalOf(item), term }); refresh(); })
-    : textField('final', final.target, (v) => { setDraft(item, { ...finalOf(item), target: v }); refresh(); }, { 'aria-label': '確定文', disabled: item.kind === 'delete', placeholder: item.kind === 'delete' ? '削除のため文はありません' : '' });
+    : textField('final', final.target, (v) => { setDraft(item, { ...finalOf(item), target: v }); refresh(); }, { 'aria-label': '確定文', disabled: item.kind === 'delete' || item.kind === 'underline', placeholder: item.kind === 'delete' ? '削除のため文はありません' : item.kind === 'underline' ? '文は変えず、下線だけを引く指定です' : '' });
   replace($('panel'),
     h('header', { class: 'p-head' },
       h('h2', { text: item.id }), h('span', { class: `kind k-${item.kind}` }, sample(item.kind), h('span', { text: KIND[item.kind].label })),

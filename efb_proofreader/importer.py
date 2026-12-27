@@ -37,7 +37,7 @@ class Candidate(BaseModel):
     chapter: StrictStr = Field(pattern=r"^(ch\d{2}|[a-z][a-z0-9_-]{0,23})$")
     source: StrictStr = Field(max_length=200)
     document: StrictStr = Field(pattern=r"^([0-9a-f]{64}|DEMO)$")
-    kind: Literal["replace", "delete", "insert", "equation", "query", "index"]
+    kind: Literal["replace", "delete", "insert", "underline", "equation", "query", "index"]
     printed: StrictStr | None = Field(default=None, max_length=20)
     sheet: StrictInt | None = Field(default=None, ge=1, le=100_000)
     side: Literal["left", "right", "single"] | None = None
@@ -65,6 +65,8 @@ class Candidate(BaseModel):
             raise ValueError("target:現行の表記と同じです。")
         if k == "delete" and self.target:
             raise ValueError("target:削除では空文字にしてください。")
+        if k == "underline" and self.target:
+            raise ValueError("target:下線では空文字にしてください。")
         if k == "insert" and self.edge is None:
             raise ValueError("edge:挿入では before か after が必要です。")
         if k != "insert" and self.edge is not None:

@@ -520,7 +520,7 @@ class Service:
         """Pending items that can be accepted together, and those that have to be looked at one by one, with the reason."""
         marks: dict[int, list] = {}
         for n in self.store.notes(ch):
-            if n["kind"] not in ("stamp", "crossed_out"):
+            if n["kind"] not in ("stamp", "crossed_out") and n["status"] != "rejected":
                 marks.setdefault(n["sheet"], []).extend(n.get("parts") or [n["rect"]])
         ready, single = [], []
         for i in self.store.items(ch):

@@ -273,17 +273,19 @@ def test_snapshot_is_a_complete_database(store, tmp_path):
     c.close()
 
 
-def _old_notes(path):
-    """Turn a record into one of version 1, whose table does not know rejected marks."""
+def _old_record(path):
+    """Turn a record into one of version 1, whose tables know neither rejected marks nor underlining."""
     import sqlite3
     c = sqlite3.connect(path, isolation_level=None)
     c.execute("PRAGMA foreign_keys=OFF")
-    sql = c.execute("SELECT sql FROM sqlite_schema WHERE name='notes'").fetchone()[0]
-    c.execute(sql.replace("notes", "notes_old", 1).replace('"notes_old"', "notes_old").replace(", 'rejected'", ""))
-    c.execute("INSERT INTO notes_old SELECT * FROM notes")
-    c.execute("DROP TABLE notes")
-    c.execute("ALTER TABLE notes_old RENAME TO notes")
-    c.execute("CREATE INDEX notes_ch ON notes(ch, sheet)")
+    for t in ("notes", "items"):
+        sql, rest = c.execute("SELECT sql FROM sqlite_schema WHERE name=?", (t,)).fetchone()[0], [r[0] for r in c.execute("SELECT sql FROM sqlite_schema WHERE tbl_name=? AND type<>'table' AND sql IS NOT NULL", (t,))]
+        c.execute(sql.replace(f'"{t}"', t).replace(f"TABLE {t}", f"TABLE {t}_old", 1).replace(", 'rejected'))", "))").replace("'underline', ", ""))
+        c.execute(f"INSERT INTO {t}_old SELECT * FROM {t}")
+        c.execute(f"DROP TABLE {t}")
+        c.execute(f"ALTER TABLE {t}_old RENAME TO {t}")
+        for s in rest:
+            c.execute(s)
     c.execute("UPDATE meta SET value='1' WHERE key='schema'")
     c.execute("PRAGMA user_version=1")
     c.close()
@@ -297,16 +299,29 @@ def _store_with_notes(path, n=4):
     return s, [s.add_note("ch01", MARKED, 1, "left", "1", [10 * i, 10, 10 * i + 5, 20])["uid"] for i in range(n)]
 
 
-def test_record_of_version_1_is_upgraded_and_keeps_every_mark(tmp_path):
+def test_record_of_version_1_is_upgraded_and_keeps_everything(tmp_path):
     p = tmp_path / "efb.sqlite3"
     s, uids = _store_with_notes(p)
     s.set_note(uids[1], 0, "agreed", "書き起こし", "返信")
-    before, events = s.notes("ch01"), s.one("SELECT count(*) FROM events")[0]
+    s.add_document(CLEAN, "c.pdf", "c.pdf", 1, 3, {})
+    s.set_source("ch01", "clean", CLEAN)
+    uid = s.import_items("a", "f" * 64, [payload("X01")])["uids"][0]
+    s.decide(uid, "hold", 0)
+    before, items, events = s.notes("ch01"), s.items("ch01"), s.one("SELECT count(*) FROM events")[0]
+    parts = sorted(r[0] for r in s.query("SELECT name FROM sqlite_schema WHERE sql IS NOT NULL"))
     s.close()
-    _old_notes(p)
+    _old_record(p)
+    c = sqlite3.connect(p)
+    with pytest.raises(sqlite3.IntegrityError):
+        c.execute("UPDATE notes SET status='rejected'")
+    c.close()
     s = Store(p, "test", durable=False)
-    assert s.notes("ch01") == before and s.one("SELECT count(*) FROM events")[0] == events
-    assert s.one("PRAGMA user_version")[0] == 2 and len(list(tmp_path.glob("efb.schema1-*.sqlite3"))) == 1
+    assert s.items("ch01") == items and sorted(r[0] for r in s.query("SELECT name FROM sqlite_schema WHERE sql IS NOT NULL")) == parts
+    with pytest.raises(StoreError):
+        s.query("DELETE FROM items")  # the guards are back
+    s.import_items("b", "e" * 64, [payload("X02", "underline", target="")])
+    assert s.notes("ch01") == before and s.one("SELECT count(*) FROM events")[0] > events
+    assert s.one("PRAGMA user_version")[0] == 3 and len(list(tmp_path.glob("efb.schema1-*.sqlite3"))) == 1
     assert s.set_note(uids[0], 0, "rejected", None, None)["status"] == "rejected"
     s.close()
     Store(p, "test", durable=False).close()

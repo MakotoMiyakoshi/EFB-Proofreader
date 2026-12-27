@@ -30,7 +30,8 @@ import pymupdf
 from . import pdfgeo, strokes
 from .pdfgeo import Quad, Rect, SheetGeom
 
-OPS = ("replace", "delete", "insert", "equation", "index", "query", "reply")
+UNDERLINE = "下線を引く"
+OPS = ("replace", "delete", "insert", "underline", "equation", "index", "query", "reply")
 NM_PREFIX = "EFBP-"
 TMP_PREFIX = ".efb_export_"
 SHEET_WORD = "別紙"
@@ -76,7 +77,7 @@ class Style:
     timestamp: datetime | None = None
 
     DEFAULT_COLOURS = {
-        "replace": (0.0, 0.22, 0.80), "delete": (0.0, 0.22, 0.80), "insert": (0.0, 0.22, 0.80),
+        "replace": (0.0, 0.22, 0.80), "delete": (0.0, 0.22, 0.80), "insert": (0.0, 0.22, 0.80), "underline": (0.0, 0.22, 0.80),
         "equation": (0.48, 0.10, 0.62), "index": (0.0, 0.48, 0.20),
         "query": (0.76, 0.33, 0.0), "reply": (0.76, 0.33, 0.0), "stamp": (0.25, 0.25, 0.25),
     }
@@ -181,7 +182,7 @@ def check_ops(ops: Sequence[AnnotOp], geoms: Sequence[SheetGeom]) -> list[str]:
             bad.append(f"{who}: 照会・回答の文が空です。")
         if op.callout and op.op in ("replace", "insert") and SHEET_WORD not in op.callout and op.new_text not in op.callout:
             bad.append(f"{who}: 欄外の表示に訂正文が含まれていません。")
-        if op.op in ("replace", "delete", "index") and not op.quads:
+        if op.op in ("replace", "delete", "underline", "index") and not op.quads:
             bad.append(f"{who}: 対象の文字位置がありません。")
         if op.op == "insert" and not op.caret:
             bad.append(f"{who}: 挿入位置がありません。")
@@ -456,6 +457,8 @@ def note_text(op: AnnotOp, style: Style) -> str:
         return op.new_text + sign_hint(op.new_text)
     if op.op == "delete":
         return "トル"
+    if op.op == "underline":
+        return UNDERLINE
     if op.op == "insert":
         return "挿入：" + op.new_text + sign_hint(op.new_text)
     if op.op == "equation":
@@ -472,7 +475,7 @@ def main_contents(op: AnnotOp) -> str:
         return op.new_text  # exactly the wording: layout programs import and apply this string
     if op.popup:
         return op.popup
-    return {"delete": "トル", "equation": f"{SHEET_WORD} {op.id}", "index": "索引"}.get(op.op) or op.new_text or op.callout
+    return {"delete": "トル", "underline": UNDERLINE, "equation": f"{SHEET_WORD} {op.id}", "index": "索引"}.get(op.op) or op.new_text or op.callout
 
 
 # --------------------------------------------------------------------------- measuring the sheet
@@ -1176,6 +1179,10 @@ def _write_item(w: Writer, op: AnnotOp, note: Note | None, g: SheetGeom, existin
         pen = Pen(canon)
         _draw_strike(pen, op.quads, colour, style.mark_width)
         parent = w.annot(sheet, "StrikeOut", nm("strike"), pen, pen.rect(), rgb + quadpoints(op.quads) + "/Subj(Cross-Out)", contents, popup=True)
+    elif op.op == "underline":
+        pen = Pen(canon)
+        _draw_underline(pen, op.quads, colour, style.mark_width)
+        parent = w.annot(sheet, "Underline", nm("underline"), pen, pen.rect(), rgb + quadpoints(op.quads) + "/Subj(Underline)", contents, popup=True)
     elif op.op == "index":
         pen = Pen(canon)
         if style.index_mark == "underline":

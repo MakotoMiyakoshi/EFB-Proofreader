@@ -449,6 +449,8 @@ class _Run:
                 w[base + "-strike"], w[base + "-caret"] = (i, "StrikeOut", op), (i, "Caret", op)
             elif op.op == "delete":
                 w[base + "-strike"] = (i, "StrikeOut", op)
+            elif op.op == "underline":
+                w[base + "-underline"] = (i, "Underline", op)
             elif op.op == "insert":
                 w[base + "-caret"] = (i, "Caret", op)
             elif op.op == "index":
@@ -627,7 +629,7 @@ class _Run:
                 n += 1
             if base + "-note" in self.by_name:
                 _, _, note = self._one(base + "-note")
-                main = {r for name in ("-caret", "-strike", "-frame", "-wave", "-index") for _, r, _ in self.by_name.get(base + name, [])}
+                main = {r for name in ("-caret", "-strike", "-frame", "-wave", "-index", "-underline") for _, r, _ in self.by_name.get(base + name, [])}
                 if note.get("RT") != "Group" or note.get("IRT") not in main:
                     raise _Fail(f"項目 {op.id} の欄外表示が訂正箇所と結び付いていません。")
                 n += 1
@@ -661,7 +663,7 @@ class _Run:
                 raise _Fail(f"項目 {op.id} の欄外の文字が小さすぎるか、ありません。")
             if flat(shown) != flat(text_of(d.get("Contents"))):
                 raise _Fail(f"項目 {op.id} の欄外に描かれた文字が注釈の文言と一致しません。")
-            must = {"replace": op.new_text, "insert": op.new_text, "delete": "トル", "equation": op.id}.get(op.op, op.new_text or op.popup)
+            must = {"replace": op.new_text, "insert": op.new_text, "delete": "トル", "underline": "下線を引く", "equation": op.id}.get(op.op, op.new_text or op.popup)
             if op.callout:
                 must = op.callout
             if op.op != "index" and flat(must) not in flat(shown) and not ("別紙" in shown and op.id in shown):

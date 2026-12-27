@@ -123,7 +123,7 @@ class Outputs:
             rows.append({
                 "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet"), "side": a.get("side") or i["side"], "printed": pages.get((a.get("sheet"), a.get("side"))) or a.get("printed") or i["printed"],
                 "line_no": a.get("line_no"), "landmark": i["locator"] or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"] or ("（PDFに枠で示した箇所）" if kind == "query" and a and _framed(a) and i["decision"]["route"] != "word" else ""),
-                "corrected": term.get("head", "") if kind == "index" else ("" if kind in ("query", "delete") else text),
+                "corrected": term.get("head", "") if kind == "index" else ("" if kind in ("query", "delete", "underline") else text),
                 "before": (i["before"] + i["quote"] if i["edge"] == "after" else i["before"]) if kind == "insert" else i["before"],
                 "after": (i["quote"] + i["after"] if i["edge"] == "before" else i["after"]) if kind == "insert" else i["after"],
                 "reason": i["reason"], "priority": i["priority"], "decision": i["decision"]["status"], "reply": text if kind == "query" else "",
