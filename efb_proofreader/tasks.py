@@ -203,6 +203,13 @@ def marks(marked: str, marked_sheet: int, clean: str | None, clean_sheet: int | 
     return rows
 
 
+def sift(marked: str, marked_sheet: int, clean: str | None, clean_sheet: int | None, reg_path: str | None, text_path: str | None, marks: list[dict]) -> list[dict]:
+    """What the marks of one sheet probably are, with a small picture of each."""
+    from . import sift as sorter
+    reg = _registration(reg_path) if reg_path and Path(reg_path).exists() else None
+    return sorter.sort_marks(marked, marked_sheet, marks, clean, clean_sheet, reg, _sheet_text(text_path) if text_path and Path(text_path).exists() else None)
+
+
 def shapes(path: str, sheet: int, leaves: list[dict], out: str) -> str:
     """Where the letters of a scan without text stand."""
     from . import ink

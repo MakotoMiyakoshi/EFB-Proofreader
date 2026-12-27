@@ -83,11 +83,11 @@ export async function decide(action) {
     if (item.kind === 'index' ? !(final.term.head || '').trim() : ['replace', 'insert', 'equation'].includes(item.kind) && !final.target.trim()) { toast(item.kind === 'index' ? '見出し語が空です。' : '確定文が空です。E で入力してください。', 'warn'); return; }
     if (item.kind === 'replace' && final.target === item.quote) { toast('確定文が現行と同じです。訂正が不要なら却下してください。', 'warn'); return; }
   }
-  const already = RESULT[action] === item.decision.status;
+  const already = RESULT[action] === item.decision.status, back = action === 'reset';
   if (already && !draft && !(route && route !== item.decision.route) && !item.decision.needs_recheck && !(action === 'accept' && seen && item.position === 'proposed')) { toast(`${item.id} はすでに${STATUS[item.decision.status].label}です。`); return; }
   const sendWith = (revision) => {
     const body = { action, revision, ...(action === 'accept' || draft ? { final } : {}), ...(action === 'accept' && seen ? { seen } : {}), ...(route ? { route } : {}) };
-    return run({ key: `item:${item.uid}`, label: `${item.id} の${STATUS[RESULT[action]].label}`, send: () => api.decide(item.uid, body), done: itemDone(item, { action, stay: already }), conflict: (e) => itemConflict(e, item, body, sendWith) });
+    return run({ key: `item:${item.uid}`, label: `${item.id} の${STATUS[RESULT[action]].label}`, send: () => api.decide(item.uid, body), done: itemDone(item, { action, stay: already || back }), conflict: (e) => itemConflict(e, item, body, sendWith) });
   };
   await sendWith(item.decision.revision);
 }
@@ -173,6 +173,19 @@ export async function setNote(change, { stay = false, message } = {}) {
   return sendWith(note.revision);
 }
 
+/** Reject many marks, or put them back: one step, which 取消 takes back as a whole. */
+export async function setManyNotes(status, marks) {
+  if (saver.busy) return false;
+  const ch = S.ch, body = { request: crypto.randomUUID(), status, notes: marks.map((m) => [m.uid, m.revision]) };
+  return run({
+    key: 'notes', label: `朱書き${marks.length}件`, send: () => api.setNotes(ch, body),
+    done: (r) => {
+      r.notes.forEach(putNote); emit('items');
+      toast(`${r.notes.length}件を${status === 'open' ? '「未確認」に戻しました' : '却下しました'}。取消（Ctrl+Z）で、まとめて元に戻せます。${r.left ? `${r.left}件は変更があったため、そのまま残しました。` : ''}`, r.left ? 'warn' : 'info');
+    },
+  });
+}
+
 // ---- undo ----------------------------------------------------------------------------------------------------------
 export async function undo() {
   if (saver.busy) return;
@@ -180,7 +193,7 @@ export async function undo() {
   await run({
     key: 'undo', label: '取消', send: () => api.undo(request),
     done: (r) => {
-      const last = typed[typed.length - 1], own = last && (r.entity === 'note' ? last.note === r.uid : last.uid === r.uid) ? typed.pop() : null;
+      const last = typed[typed.length - 1], own = last && r.entity !== 'notes' && (r.entity === 'note' ? last.note === r.uid : last.uid === r.uid) ? typed.pop() : null;
       if (r.item) {
         putItem(r.item);
         if (own && own.draft) S.drafts.set(r.uid, own.draft);
@@ -191,6 +204,11 @@ export async function undo() {
         if (own && own.draft) S.noteDrafts.set(r.uid, own.draft);
         emit('items'); emit('goto', { mode: 'notes', uid: r.uid });
         toast(`朱${r.uid} の操作を取り消しました。いまは「${NOTE_STATUS[r.note.status].label}」です。`);
+      } else if (r.notes) {
+        const here = r.notes.filter((n) => n.chapter === S.ch);
+        here.forEach(putNote); emit('items');
+        if (here.length) emit('goto', { mode: 'notes', uid: here[0].uid });
+        toast(`まとめて変えた${r.notes.length}件の操作を取り消しました。いまは「${NOTE_STATUS[r.notes[0].status].label}」です。`);
       }
     },
   });

@@ -142,3 +142,18 @@ def test_a_crashing_worker_is_replaced(ready):
     time.sleep(0.3)
     assert s.workers.fast.run("ping") != pid
     assert s.image(s.store.sources("ch01")["marked"], 1, 1.0).exists()
+
+
+def test_looking_again_at_the_marks_changes_nothing(ready):
+    s, *_ = ready
+    before = s.store.notes("ch01")
+    for status in ("open", "rejected"):
+        j = s.sift("ch01", status)
+        for _ in range(300):
+            if j.state != "running":
+                break
+            time.sleep(0.1)
+        assert j.state == "done" and j.result["failed"] == 0
+        want = {n["uid"] for n in before if n["status"] == status and (status == "rejected" or n["colour"] != "red") and n["origin"] == "ink" and n["kind"] not in ("stamp", "crossed_out")}
+        assert {m["uid"] for m in j.result["marks"]} == want
+    assert s.store.notes("ch01") == before and all(j["result"] is None for j in s.state()["jobs"])

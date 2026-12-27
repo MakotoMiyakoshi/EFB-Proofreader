@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
@@ -86,6 +86,12 @@ class NoteChange(Body):
     status: str | None = None
     transcription: str | None = Field(default=None, max_length=8000)
     reply: str | None = Field(default=None, max_length=8000)
+
+
+class NoteStatus(Body):
+    request: str = Field(min_length=8, max_length=64)
+    status: str
+    notes: list[Annotated[list[int], Field(min_length=2, max_length=2)]] = Field(min_length=1, max_length=5000)  # uid, revision
 
 
 class NewNote(Body):
@@ -242,6 +248,14 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         b = await body(r, NoteChange)
         return {"note": await call(lambda: s.store.set_note(r.path_params["uid"], b["revision"], b["status"], b["transcription"], b["reply"], session=_session(r)))}
 
+    async def sift(r):
+        b = await body(r)
+        return {"job": (await call(s.sift, r.path_params["ch"], str(b.get("status", "open")))).as_dict()}
+
+    async def set_notes(r):
+        b = await body(r, NoteStatus)
+        return await call(lambda: s.set_notes(r.path_params["ch"], b["status"], b["notes"], b["request"], session=_session(r)))
+
     async def bulk(r):
         return await call(s.bulk, r.path_params["ch"])
 
@@ -382,6 +396,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         Route("/api/math", api(math), methods=["POST"]),
         Route("/api/import/preview", api(import_preview), methods=["POST"]), Route("/api/import/commit", api(import_commit), methods=["POST"]),
         Route("/api/conflicts/{cid:int}", api(resolve_conflict), methods=["POST"]), Route("/api/jobs/{jid}", api(job)),
+        Route("/api/chapters/{ch}/sift", api(sift), methods=["POST"]), Route("/api/chapters/{ch}/notes/status", api(set_notes), methods=["POST"]),
         Route("/api/chapters/{ch}/bulk", api(bulk), methods=["GET"]), Route("/api/chapters/{ch}/bulk", api(bulk_accept), methods=["POST"]),
         Route("/api/chapters/{ch}/output", api(output)), Route("/api/exports", api(exports), methods=["GET"]), Route("/api/exports", api(export), methods=["POST"]),
         Route("/api/exports/{xid:int}/file", api(export_file)), Route("/api/exports/{xid:int}/thumb/{n:int}", api(export_thumb)),

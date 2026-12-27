@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from . import __version__, backup, importer, pdfgeo
 from .config import Workspace, write_atomic
-from .store import Store, StoreError, now, payload_sha
+from .store import SCHEMA_VERSION, Store, StoreError, now, payload_sha
 from .workers import Workers
 
 SCALES = (0.25, 0.5, 1.0, 1.5, 2.0, 2.78, 3.5, 4.5, 6.0)
@@ -556,6 +556,48 @@ class Service:
                 self.log.write("bulk_skipped", uid=r["uid"], code=e.code)
         return {"accepted": done, "left": len(wanted) - done}
 
+    def sift(self, ch: str, status: str = "open") -> Job:
+        """Look once more at the pencil marks of a chapter: which are probably no remarks? Red ones always count as remarks. Changes nothing.
+        With `status` "rejected": the pictures of the rejected marks, of whatever colour, so that they can be put back."""
+        if status not in ("open", "rejected"):
+            raise StoreError("bad_status", "その状態には変更できません。", status)
+        src = self.store.sources(ch)
+        marked, clean = src.get("marked"), src.get("clean")
+        if not marked:
+            raise StoreError("no_document", "この章には校閲入りPDFがありません。", None, 409)
+        sheets: dict[int, list[dict]] = {}
+        for n in self.store.notes(ch):
+            ask = n["status"] == status and n["kind"] not in ("stamp", "crossed_out") and (status == "rejected" or (n["origin"] == "ink" and n["colour"] != "red" and not n["transcription"] and not n["reply"]))
+            sheets.setdefault(n["sheet"], []).append({**{k: n[k] for k in ("uid", "rect", "colour", "kind", "revision", "printed", "side")}, "parts": n.get("parts") or [], "ask": ask})
+        maps = self.store.sheet_maps(marked, clean) if clean else {}
+        calls = []
+        for sheet, rows in sorted(sheets.items()):
+            if any(r["ask"] for r in rows):
+                cs = (maps.get(sheet) or {}).get("clean_sheet")
+                calls.append((self.copy_of(marked), sheet, self.copy_of(clean) if cs else None, cs, str(self.reg_path(marked, clean, sheet, cs)) if cs else None, str(self.text_path(clean, cs)) if cs else None, rows))
+
+        def work(job: Job) -> dict:
+            out: list[dict] = []
+
+            def keep(args, res) -> None:
+                facts = {r["uid"]: r for r in args[-1]}
+                out.extend({**r, "sheet": args[1], **{k: facts[r["uid"]][k] for k in ("revision", "printed", "side", "colour")}} for r in res)
+            failed = self._run(job, "鉛筆の印を見直しています", "sift", calls, keep)
+            order = {n["uid"]: k for k, n in enumerate(self.store.notes(ch))}
+            return {"marks": sorted(out, key=lambda r: order.get(r["uid"], len(order))), "failed": failed}
+        return self.start_job("sift", ch, work, tag=status)
+
+    def set_notes(self, ch: str, status: str, wanted: list[tuple[int, int]], request: str, session: str | None = None) -> dict:
+        """Reject many marks, or put them back, in one step that can be undone. Only marks of this chapter that have not changed since."""
+        have = {(n["uid"], n["revision"]) for n in self.store.notes(ch)}
+        rows = [tuple(r) for r in wanted if tuple(r) in have]
+        if rows and status == "rejected":
+            self.backup("sift")
+        done = set(self.store.set_notes(rows, status, request, session=session))
+        if not done:
+            raise StoreError("nothing", "変更できる朱書きがありません。画面を読み込み直してください。", None, 409)
+        return {"notes": [n for n in self.store.notes(ch) if n["uid"] in done], "left": len(wanted) - len(done)}
+
     def move_anchor(self, uid: int, body: dict) -> dict:
         it = self.store.item(uid)
         src = self.store.sources(it["chapter"])
@@ -696,9 +738,9 @@ class Service:
                           "ink": bool(self.store.notes(c["ch"])), "segments": bool(clean and src.get("english") and self.seg_path(clean, src["english"]).exists()), "running": running},
                 "counts": counts, "last_saved": last, "warnings": self._warnings.get(c["ch"], [])})
         ui = self.store.ui_state()
-        return {"app": {"version": __version__, "schema": 1}, "workspace": {"kind": self.ws.kind, "label": self.ws.label, "project": self.ws.project}, "chapters": chapters, "english": english,
+        return {"app": {"version": __version__, "schema": SCHEMA_VERSION}, "workspace": {"kind": self.ws.kind, "label": self.ws.label, "project": self.ws.project}, "chapters": chapters, "english": english,
                 "settings": self.store.settings(), "position": {"ch": None, "mode": "home", "item": None, "note": None, "filters": {}, "view": {}, **ui},
-                "jobs": [j.as_dict() for j in self.jobs.values() if j.state == "running" or time.time() - j.started < 600]}
+                "jobs": [{**j.as_dict(), "result": None} for j in self.jobs.values() if j.state == "running" or time.time() - j.started < 600]}
 
     def chapter(self, ch: str) -> dict:
         c = next((c for c in self.store.chapters() if c["ch"] == ch), None)

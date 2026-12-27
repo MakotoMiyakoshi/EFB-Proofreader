@@ -23,7 +23,7 @@ function jpTarget(doc, sheet, side) {
     boxes: { leaf: boxes[doc].get(`${sheet}:${real}`) || [0, 0, info.width, info.height], spread: boxes[doc].get(`${sheet}:spread`) || [0, 0, info.width, info.height] } };
 }
 export function rebuildBoxes() {
-  boxes = { marked: leafBoxes(S.chapter.marked.sheets, S.notes), clean: leafBoxes(S.chapter.clean ? S.chapter.clean.sheets : [], []) };
+  boxes = { marked: leafBoxes(S.chapter.marked.sheets, S.notes.filter((n) => n.status !== 'rejected')), clean: leafBoxes(S.chapter.clean ? S.chapter.clean.sheets : [], []) };
 }
 
 export function showSheet(sheet, side, { focus = null, view = null, atEnd = false } = {}) {
@@ -202,7 +202,7 @@ function pickJp([x, y]) {
   if (!W.overlay) return;
   const hit = (r) => r && x >= r[0] - 2 && x <= r[2] + 2 && y >= r[1] - 2 && y <= r[3] + 2;
   if (S.mode === 'notes') {
-    const found = S.notes.filter((n) => n.sheet === W.sheet && W.doc === 'marked' && hit(n.rect)).sort((a, b) => (a.rect[2] - a.rect[0]) * (a.rect[3] - a.rect[1]) - (b.rect[2] - b.rect[0]) * (b.rect[3] - b.rect[1]))[0];
+    const shown = new Set(pool()), found = S.notes.filter((n) => (n.status !== 'rejected' || shown.has(n)) && n.sheet === W.sheet && W.doc === 'marked' && hit(n.rect)).sort((a, b) => (a.rect[2] - a.rect[0]) * (a.rect[3] - a.rect[1]) - (b.rect[2] - b.rect[0]) * (b.rect[3] - b.rect[1]))[0];
     if (found && found.uid !== S.noteUid) emit('open', found.uid);
     return;
   }

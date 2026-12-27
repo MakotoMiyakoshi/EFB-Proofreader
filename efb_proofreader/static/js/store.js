@@ -75,7 +75,7 @@ export function haystack(x) {
 
 export function matches(x, f, mode) {
   const isNote = mode === 'notes';
-  if (f.open && !(isNote ? noteUnfinished(x) : isUnfinished(x))) return false;
+  if (f.open && !(isNote ? noteUnfinished(x) || f.status === 'rejected' : isUnfinished(x))) return false;
   if (f.status && (isNote ? x.status : x.decision.status) !== f.status) return false;
   if (f.kind && x.kind !== f.kind) return false;
   if (f.colour && x.colour !== f.colour) return false;
@@ -86,16 +86,25 @@ export function matches(x, f, mode) {
   return !f.q || haystack(x).includes(fold(f.q));
 }
 
+/** Editor marks of the list, the same ones the server counts. Rejected ones are kept apart. */
+export const listedNotes = (rejected = false) => S.notes.filter((n) => n.kind !== 'stamp' && n.kind !== 'crossed_out' && (n.status === 'rejected') === rejected);
 export function pool(mode = S.mode) {
-  if (mode === 'notes') return S.notes.filter((n) => n.kind !== 'stamp' && n.kind !== 'crossed_out'); // the same ones the server counts
+  if (mode === 'notes') return listedNotes((S.filters.notes || {}).status === 'rejected');
   return S.items.filter((i) => (mode === 'index') === (i.kind === 'index'));
 }
 export const visible = (mode = S.mode) => pool(mode).filter((x) => matches(x, S.filters[mode] || {}, mode));
 
+/** Place of an entry in the list. One that has just left it (rejected, or put back) counts as standing between its old neighbours. */
+function placeOf(uid, all, mode) {
+  const at = all.findIndex((x) => x.uid === uid);
+  if (at >= 0 || mode !== 'notes') return at;
+  const order = S.notes.map((n) => n.uid), own = order.indexOf(uid), rank = new Map(order.map((u, i) => [u, i]));
+  return own < 0 ? -1 : all.filter((x) => rank.get(x.uid) < own).length - 0.5;
+}
 /** Next thing to decide: first the untouched ones after this one, then from the top, and held ones only when nothing else is left. */
 export function nextUnfinished(uid, mode = S.mode) {
   const all = pool(mode), shown = new Set(visible(mode).map((x) => x.uid));
-  const at = all.findIndex((x) => x.uid === uid), order = [...all.slice(at + 1), ...all.slice(0, Math.max(at, 0))].filter((x) => shown.has(x.uid));
+  const at = placeOf(uid, all, mode), order = [...all.slice(Math.floor(at) + 1), ...all.slice(0, Math.max(Math.ceil(at), 0))].filter((x) => shown.has(x.uid));
   const status = (x) => (mode === 'notes' ? x.status : x.decision.status);
   const fresh = (x) => (mode === 'notes' ? x.status === 'open' : status(x) === 'pending' || x.decision.needs_recheck);
   return order.find(fresh) || order.find((x) => (mode === 'notes' ? noteUnfinished(x) : status(x) === 'held')) || null;
@@ -103,9 +112,9 @@ export function nextUnfinished(uid, mode = S.mode) {
 /** Neighbour in the visible list, also when the current one is hidden by the filter. */
 export function neighbour(uid, step, mode = S.mode) {
   const all = pool(mode), shown = new Set(visible(mode).map((x) => x.uid));
-  let i = all.findIndex((x) => x.uid === uid);
-  if (i < 0) i = step > 0 ? -1 : all.length;
-  for (i += step; i >= 0 && i < all.length; i += step) if (shown.has(all[i].uid)) return all[i];
+  const at = placeOf(uid, all, mode);
+  let i = step > 0 ? Math.floor(at) + 1 : at === -1 ? all.length - 1 : Math.ceil(at) - 1;
+  for (; i >= 0 && i < all.length; i += step) if (shown.has(all[i].uid)) return all[i];
   return null;
 }
 

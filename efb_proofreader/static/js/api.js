@@ -56,6 +56,8 @@ export const api = {
   createItem: (body) => post('/api/items', body),
   setAnchor: (uid, body) => post(`/api/items/${uid}/anchor`, body),
   setNote: (uid, body) => post(`/api/notes/${uid}`, body),
+  setNotes: (ch, body) => post(`/api/chapters/${ch}/notes/status`, body, { timeout: 60000 }),
+  sift: (ch, status) => post(`/api/chapters/${ch}/sift`, { status }).then((r) => r.job),
   bulk: (ch) => get(`/api/chapters/${ch}/bulk`),
   bulkAccept: (ch, items) => post(`/api/chapters/${ch}/bulk`, { items }, { timeout: 180000 }),
   undo: (request) => post('/api/undo', { request }),

@@ -20,7 +20,7 @@ from pathlib import Path
 from . import __version__
 from .store import APPLICATION_ID, SCHEMA_VERSION, Store, StoreError, now
 
-NAME = re.compile(r"^efb_(test|production|demo)_\d{8}-\d{6}(-\d+)?_(auto|manual|import|export|restore|upgrade)\.zip$")
+NAME = re.compile(r"^efb_(test|production|demo)_\d{8}-\d{6}(-\d+)?_(auto|manual|import|bulk|sift|export|restore|upgrade)\.zip$")
 KEEP_AUTOMATIC = 40
 MAX_DB = 2_000_000_000
 GUIDE = """EFB Proofreader のバックアップ

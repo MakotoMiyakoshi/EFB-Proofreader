@@ -9,6 +9,7 @@ export const STATUS = {
 export const NOTE_STATUS = {
   open: { label: '未確認', mark: '未' }, agreed: { label: '了解', mark: '了' }, needs_reply: { label: '要回答', mark: '要' },
   replied: { label: '回答済', mark: '済' }, reference: { label: '参考', mark: '参' }, held: { label: '保留', mark: '保' },
+  rejected: { label: '却下', mark: '却' }, // no remark: out of the list, the page and the counts, until it is put back
 };
 export const POSITION = {
   missing: { label: '位置なし', help: '紙面で文字を選び、P で指定してください。' },

@@ -144,7 +144,7 @@ export function renderActions() {
   const b = (label, key, name, cls) => keyButton(label, key, { class: `act ${cls}`, id: `act-${name}`, disabled: off, 'aria-pressed': item ? String(st === cls) : null, onclick: (e) => { if (e.detail > 1) return; act[name](); } });
   replace(box,
     h('div', { class: 'acts' }, b(item && S.drafts.has(item.uid) ? '修正して採用' : '採用', 'A', 'accept', 'accepted'), b('却下', 'R', 'reject', 'rejected'), b('保留', 'H', 'hold', 'held'), keyButton('修正', 'E', { class: 'act', id: 'act-edit', disabled: off, onclick: () => act.edit() })),
-    h('div', { class: 'moves' }, keyButton('前', 'K', { onclick: () => act.prev() }), keyButton('次', 'J', { onclick: () => act.next() }), keyButton('次の未処理', 'N', { onclick: () => act.nextOpen() }), keyButton('取消', 'Ctrl+Z', { onclick: () => act.undo() })));
+    h('div', { class: 'moves' }, keyButton('前', 'K', { onclick: () => act.prev() }), keyButton('次', 'J', { onclick: () => act.next() }), keyButton('次の未処理', 'N', { onclick: () => act.nextOpen() }), keyButton('未に戻す', 'U', { id: 'act-open', disabled: off || st === 'pending', onclick: (e) => { if (e.detail <= 1) act.reset(); } }), keyButton('取消', 'Ctrl+Z', { onclick: () => act.undo() })));
 }
 
 export function focusEditor() { const el = S.mode === 'index' ? $('term-head') : $('final'); if (el && !el.disabled) { el.focus(); if (el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length); } }

@@ -19,15 +19,28 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 APPLICATION_ID = 0x45464250  # "EFBP"
 
 KINDS = ("replace", "delete", "insert", "equation", "query", "index")
 STATUSES = ("pending", "accepted", "rejected", "held")
 ROUTES = ("both", "pdf", "word")
 POSITIONS = ("missing", "ambiguous", "proposed", "verified")
-NOTE_STATUSES = ("open", "agreed", "needs_reply", "replied", "reference", "held")
+NOTE_STATUSES = ("open", "agreed", "needs_reply", "replied", "reference", "held", "rejected")  # rejected: no remark, out of the list
 ACTIONS = {"accept": "accepted", "reject": "rejected", "hold": "held", "reset": "pending", "edit": None, "route": None}
+
+NOTES_TABLE = """(
+  uid INTEGER PRIMARY KEY,
+  ch TEXT NOT NULL REFERENCES chapters(ch),
+  document_sha TEXT NOT NULL, sheet INTEGER NOT NULL, side TEXT, printed TEXT,
+  origin TEXT NOT NULL CHECK(origin IN ('ink', 'annotation', 'user')),
+  colour TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'remark',
+  rect TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', fingerprint TEXT NOT NULL,
+  gone INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'agreed', 'needs_reply', 'replied', 'reference', 'held', 'rejected')),
+  transcription TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT,
+  UNIQUE(document_sha, fingerprint)) STRICT"""
 
 SCHEMA = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
@@ -109,18 +122,7 @@ CREATE TABLE anchors(
   revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL,
   PRIMARY KEY(item_uid, doc)) STRICT;
 
-CREATE TABLE notes(
-  uid INTEGER PRIMARY KEY,
-  ch TEXT NOT NULL REFERENCES chapters(ch),
-  document_sha TEXT NOT NULL, sheet INTEGER NOT NULL, side TEXT, printed TEXT,
-  origin TEXT NOT NULL CHECK(origin IN ('ink', 'annotation', 'user')),
-  colour TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'remark',
-  rect TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}', fingerprint TEXT NOT NULL,
-  gone INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'agreed', 'needs_reply', 'replied', 'reference', 'held')),
-  transcription TEXT NOT NULL DEFAULT '', reply TEXT NOT NULL DEFAULT '',
-  revision INTEGER NOT NULL DEFAULT 0, updated_at TEXT,
-  UNIQUE(document_sha, fingerprint)) STRICT;
+CREATE TABLE notes""" + NOTES_TABLE + """;
 CREATE INDEX notes_ch ON notes(ch, sheet);
 
 CREATE TABLE exports(
@@ -237,6 +239,34 @@ class Store:
         have = self._meta("kind")
         if have != kind:
             raise StoreError("wrong_workspace", f"試験用と本番用の記録が入れ替わっています(記録は {have}、指定は {kind})。", None, 409)
+        if version < SCHEMA_VERSION:
+            self._upgrade(version)
+
+    def _upgrade(self, version: int) -> None:
+        """Version 2 knows rejected editor marks. The file as it was is kept beside the new one."""
+        self.snapshot_to(self.path.with_name(f"{self.path.stem}.schema{version}-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"))
+        c = self._conn
+        c.execute("PRAGMA foreign_keys=OFF")  # has no effect inside a transaction
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            rows = [tuple(r) for r in c.execute("SELECT * FROM notes ORDER BY uid")]
+            names = ", ".join(r["name"] for r in c.execute("PRAGMA table_info(notes)"))
+            c.execute(f"CREATE TABLE notes_new{NOTES_TABLE}")
+            c.execute(f"INSERT INTO notes_new({names}) SELECT {names} FROM notes")
+            c.execute("DROP TABLE notes")
+            c.execute("ALTER TABLE notes_new RENAME TO notes")
+            c.execute("CREATE INDEX notes_ch ON notes(ch, sheet)")
+            if [tuple(r) for r in c.execute("SELECT * FROM notes ORDER BY uid")] != rows or c.execute("PRAGMA foreign_key_check").fetchall():
+                raise StoreError("upgrade_failed", "記録を新しい形式に移せませんでした。記録は元のままです。", None, 500)
+            c.execute("UPDATE meta SET value=? WHERE key='schema'", (str(SCHEMA_VERSION),))
+            c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction:
+                c.execute("ROLLBACK")
+            raise
+        finally:
+            c.execute("PRAGMA foreign_keys=ON")
 
     def close(self) -> None:
         conn = getattr(self, "_conn", None)
@@ -623,6 +653,9 @@ class Store:
             done = self._done(c, request)
         if done:
             e, uid = done["entity"], done["entity_uid"]
+            many = [r[0] for r in self.query("SELECT entity_uid FROM events WHERE note=? AND entity='note' AND undoes IS NOT NULL ORDER BY id", (request,))]
+            if len(many) > 1:
+                return {"entity": "notes", "undone": "repeat", "notes": [self.note(u) for u in many]}
             return {"entity": e, "uid": uid, "undone": "repeat", "event": done["undoes"], e: self.item(uid) if e == "item" else self.note(uid)}
         with self.tx() as c:
             undoable = "('accept','reject','hold','reset','edit','route','anchor','note')"
@@ -632,6 +665,8 @@ class Store:
             if r is None:
                 raise StoreError("nothing_to_undo", "取り消せる操作はありません。", None, 404)
             before, after, uid = json.loads(r["before"]), json.loads(r["after"]), r["entity_uid"]
+            if r["entity"] == "note" and (r["note"] or "").startswith("batch:"):
+                return self._undo_batch(c, r["note"], actor, session, request)
             if r["entity"] == "note":
                 cur = self._note_state(c, uid)
                 if cur["revision"] != after["revision"]:
@@ -655,6 +690,20 @@ class Store:
                 self._event(c, "item", uid, "undo", cur, self._snapshot(c, uid), actor, session, undoes=r["id"], note=request)
             entity, undone = r["entity"], r["action"]
         return {"entity": entity, "uid": uid, "undone": undone, "event": r["id"], entity: self.item(uid) if entity == "item" else self.note(uid)}
+
+    def _undo_batch(self, c: sqlite3.Connection, batch: str, actor: str, session: str | None, request: str | None) -> dict:
+        """Take back what `set_notes` did, for all marks that have not been changed since."""
+        uids = []
+        for r in c.execute("SELECT * FROM events e WHERE note=? AND undoes IS NULL AND NOT EXISTS(SELECT 1 FROM events u WHERE u.undoes=e.id) ORDER BY id", (batch,)).fetchall():
+            before, after, cur = json.loads(r["before"]), json.loads(r["after"]), self._note_state(c, r["entity_uid"])
+            if cur["revision"] != after["revision"]:
+                continue
+            c.execute("UPDATE notes SET status=?, revision=revision+1, updated_at=? WHERE uid=?", (before["status"], now(), r["entity_uid"]))
+            self._event(c, "note", r["entity_uid"], "undo", cur, self._note_state(c, r["entity_uid"]), actor, session, undoes=r["id"], note=request)
+            uids.append(r["entity_uid"])
+        if not uids:
+            raise StoreError("changed_since", "その後の変更があるため、この操作だけを取り消せません。", None, 409)
+        return {"entity": "notes", "undone": "note", "notes": [self.note(u) for u in uids]}
 
     # ---- reading items ----------------------------------------------------------------------
 
@@ -789,6 +838,24 @@ class Store:
             raise conflict
         return self.note(uid)
 
+    def set_notes(self, rows: list[tuple[int, int]], status: str, request: str, actor: str = "user", session: str | None = None) -> list[int]:
+        """The same status for many marks, given as (uid, revision), in one step that `undo` takes back as a whole. Marks changed since are left alone."""
+        if status not in ("open", "rejected"):
+            raise StoreError("bad_status", "その状態には変更できません。", status)
+        batch = f"batch:{request}"
+        with self.tx() as c:
+            if self._done(c, batch):  # the answer to the first attempt was lost
+                return [r[0] for r in c.execute("SELECT entity_uid FROM events WHERE note=? AND undoes IS NULL ORDER BY id", (batch,))]
+            done = []
+            for uid, revision in rows:
+                before = self._note_state(c, uid)
+                if before["revision"] != revision or before["status"] == status:
+                    continue
+                c.execute("UPDATE notes SET status=?, revision=revision+1, updated_at=? WHERE uid=?", (status, now(), uid))
+                self._event(c, "note", uid, "note", before, self._note_state(c, uid), actor, session, note=batch)
+                done.append(uid)
+        return done
+
     @staticmethod
     def _note_dict(r: sqlite3.Row) -> dict:
         d = json.loads(r["detail"])
@@ -818,6 +885,7 @@ class Store:
         index = [i for i in items if i["kind"] == "index"]
         by = lambda rows, key, names: {n: sum(1 for r in rows if key(r) == n) for n in names}  # noqa: E731
         notes = [n for n in self.notes(ch) if n["kind"] not in ("stamp", "crossed_out")]
+        dropped = sum(n["status"] == "rejected" for n in notes)
         src = self.sources(ch)
         leaves = self.leaves(src.get("clean") or src.get("marked") or "")
         pages = {lf["printed"] or f"#{lf['sheet']}{lf['side']}" for lf in leaves if lf["in_scope"] and not lf["blank"]}
@@ -826,7 +894,7 @@ class Store:
         updated = [i["decision"]["updated_at"] for i in items if i["decision"]["updated_at"]] + [n["updated_at"] for n in notes if n["updated_at"]]
         return {
             "items": {"total": len(work), **by(work, lambda i: i["decision"]["status"], STATUSES)},
-            "notes": {"total": len(notes), **by(notes, lambda n: n["status"], NOTE_STATUSES)},
+            "notes": {"total": len(notes) - dropped, **by(notes, lambda n: n["status"], NOTE_STATUSES)},
             "position": by(items, lambda i: i["position"], (*POSITIONS, "stale")),
             "index": {"accepted": len(entries), "marks": len(chosen), "pending": sum(i["decision"]["status"] == "pending" for i in index), "pages": len(pages),
                       "per_page": round(len(entries) / len(pages), 2) if pages else 0.0},

@@ -4,6 +4,8 @@ import { S, on, emit, currentNote } from './store.js';
 import { NOTE_STATUS, SIDE } from './labels.js';
 import { setNote } from './decide.js';
 import { images } from './images.js';
+import { toast } from './dialog.js';
+import { siftNotes } from './sift.js';
 
 let act = {};
 const typed = (n) => S.noteDrafts.get(n.uid) || { transcription: n.transcription || '', reply: n.reply || '' };
@@ -59,13 +61,27 @@ export function renderNotePanel() {
 }
 function renderNoteActions() {
   if (S.mode !== 'notes') return;
-  const n = currentNote(), off = !n, b = (label, key, fn, status) => keyButton(label, key, { class: `act ${status || ''}`, disabled: off, 'aria-pressed': n && status ? String(n.status === status) : null, onclick: (e) => { if (e.detail <= 1) fn(); } });
+  const n = currentNote(), off = !n, isNow = (status) => !!n && n.status === status;
+  // A click on the state that is already set takes it back; the key only confirms it.
+  const b = (label, key, fn, status) => keyButton(label, key, { class: `act ${status}`, disabled: off, 'aria-pressed': n ? String(isNow(status)) : null, title: isNow(status) ? 'もう一度押すと「未」に戻ります' : null, onclick: (e) => { if (e.detail <= 1) { if (isNow(status)) reopen(); else fn(); } } });
   $('actions').hidden = false;
   replace($('actions'),
-    h('div', { class: 'acts' }, b('了解', 'A', () => mark('agreed'), 'agreed'), b('要回答', 'R', needsReply, 'needs_reply'), b('保留', 'H', () => mark('held'), 'held'), b('参考', 'F', () => mark('reference'), 'reference')),
-    h('div', { class: 'moves' }, keyButton('前', 'K', { onclick: () => act.prev() }), keyButton('次', 'J', { onclick: () => act.next() }), keyButton('次の未処理', 'N', { onclick: () => act.nextOpen() }), keyButton('取消', 'Ctrl+Z', { onclick: () => act.undo() }), S.noteDrafts.size > 0 && n && S.noteDrafts.has(n.uid) && h('button', { type: 'button', text: '入力を保存', onclick: keep })));
+    h('div', { class: 'acts' }, b('了解', 'A', () => mark('agreed'), 'agreed'), b('要回答', 'R', needsReply, 'needs_reply'), b('保留', 'H', () => mark('held'), 'held'), b('参考', 'F', () => mark('reference'), 'reference'), b('却下', 'D', drop, 'rejected')),
+    h('div', { class: 'moves' }, keyButton('前', 'K', { onclick: () => act.prev() }), keyButton('次', 'J', { onclick: () => act.next() }), keyButton('次の未処理', 'N', { onclick: () => act.nextOpen() }), keyButton('未に戻す', 'U', { id: 'act-open', disabled: off || n.status === 'open', onclick: (e) => { if (e.detail <= 1) reopen(); } }), keyButton('取消', 'Ctrl+Z', { onclick: () => act.undo() }), S.noteDrafts.size > 0 && n && S.noteDrafts.has(n.uid) && h('button', { type: 'button', text: '入力を保存', onclick: keep })));
 }
 const mark = (status) => { const n = currentNote(); return n && setNote({ ...draftOf(n), status }); };
+function drop() {
+  const n = currentNote();
+  if (!n) return;
+  if (n.status === 'rejected') { toast(`朱${n.uid} はすでに却下です。`); return; }
+  setNote({ ...draftOf(n), status: 'rejected' }, { message: '却下し、一覧から外しました' });
+}
+function reopen() {
+  const n = currentNote();
+  if (!n) return;
+  if (n.status === 'open') { toast(`朱${n.uid} はまだ「未」です。`); return; }
+  setNote({ ...draftOf(n), status: 'open' }, { stay: true, message: '「未」に戻しました' });
+}
 const keep = () => { const n = currentNote(); return n && S.noteDrafts.has(n.uid) && setNote(draftOf(n), { stay: true, message: '保存しました' }); };
 async function needsReply() {
   const n = currentNote();
@@ -80,7 +96,7 @@ function reply() {
   setNote({ ...t, status: 'replied' });
 }
 export function noteKey(key) {
-  const f = { a: () => mark('agreed'), r: needsReply, h: () => mark('held'), f: () => mark('reference'), e: () => $('transcription')?.focus() }[key];
+  const f = { a: () => mark('agreed'), r: needsReply, h: () => mark('held'), f: () => mark('reference'), d: drop, u: reopen, g: () => siftNotes(), e: () => $('transcription')?.focus() }[key];
   if (f) f();
   return !!f;
 }

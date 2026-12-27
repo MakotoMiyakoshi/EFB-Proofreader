@@ -1,7 +1,7 @@
 // Start-up, modes, layout, keyboard, and what is remembered between sessions.
 import { h, $, replace, debounce, keyButton } from './dom.js';
 import { api } from './api.js';
-import { S, on, emit, itemBy, noteBy, currentItem, chapterInfo, loadChapter, neighbour, nextUnfinished, pool, isUnfinished, noteUnfinished } from './store.js';
+import { S, on, emit, itemBy, noteBy, currentItem, chapterInfo, loadChapter, neighbour, nextUnfinished, pool, isUnfinished, noteUnfinished, listedNotes } from './store.js';
 import { W, initWorkbench, rebuildBoxes, showItem, showNote, showSheet, flip, toggleDoc, firstPlace, toggleTool, toggleOverlay, renderJpBar, focusRect } from './workbench.js';
 import { initQueue, focusSearch } from './queue.js';
 import { initPanel, focusEditor, openForm, closeForm, formOpen } from './panel.js';
@@ -30,7 +30,7 @@ function renderTop() {
 }
 function renderProgress() {
   if (!isBench(S.mode)) { replace($('progress')); return; }
-  const all = pool(), left = all.filter((x) => (S.mode === 'notes' ? noteUnfinished(x) : isUnfinished(x))).length, bar = h('i');
+  const all = S.mode === 'notes' ? listedNotes() : pool(), left = all.filter((x) => (S.mode === 'notes' ? noteUnfinished(x) : isUnfinished(x))).length, bar = h('i');
   bar.style.width = `${all.length ? ((all.length - left) / all.length) * 100 : 0}%`;
   replace($('progress'), h('span', { text: `残り ${left}／${all.length}` }), h('span', { class: 'meter', 'aria-hidden': 'true' }, bar));
 }
@@ -228,7 +228,7 @@ function onKey(e) {
   if (Object.hasOwn(move, key)) { stop(); move[key](); return; }
   if (S.mode === 'notes') { if (noteKey(key)) stop(); return; }
   if (S.mode === 'index' && key === 't') { stop(); showTerms(); return; }
-  const item = { a: () => decide('accept'), r: () => decide('reject'), h: () => decide('hold'), e: focusEditor, v: verifyPosition, p: placeHere };
+  const item = { a: () => decide('accept'), r: () => decide('reject'), h: () => decide('hold'), u: () => decide('reset'), e: focusEditor, v: verifyPosition, p: placeHere };
   if (Object.hasOwn(item, key)) { stop(); item[key](); }
 }
 
@@ -245,7 +245,7 @@ async function start() {
   on('painted', placeBar);
   initWorkbench({ onSelect });
   initQueue((uid) => { if (!saver.busy) open(uid); });
-  initPanel({ accept: () => decide('accept'), reject: () => decide('reject'), hold: () => decide('hold'), edit: focusEditor, verify: verifyPosition, route: setRoute, prev: () => step(-1), next: () => step(1), nextOpen: () => openNext(S.uid), undo, create, cancelForm: () => { closeForm(); onSelect(W.jp.selection); } });
+  initPanel({ accept: () => decide('accept'), reject: () => decide('reject'), hold: () => decide('hold'), reset: () => decide('reset'), edit: focusEditor, verify: verifyPosition, route: setRoute, prev: () => step(-1), next: () => step(1), nextOpen: () => openNext(S.uid), undo, create, cancelForm: () => { closeForm(); onSelect(W.jp.selection); } });
   initNotes({ prev: () => step(-1), next: () => step(1), nextOpen: () => openNext(S.noteUid), undo });
   initSplitters();
   initDrop();

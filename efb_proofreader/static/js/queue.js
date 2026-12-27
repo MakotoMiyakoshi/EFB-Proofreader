@@ -1,10 +1,11 @@
 // Left list: filters, and one row per item or editor mark.
 import { h, $, replace, debounce } from './dom.js';
-import { S, on, emit, visible, pool, itemBy, noteBy, isUnfinished, noteUnfinished } from './store.js';
+import { S, on, emit, visible, pool, itemBy, noteBy, isUnfinished, noteUnfinished, listedNotes } from './store.js';
 import { KIND, STATUS, NOTE_STATUS, POSITION, SIDE } from './labels.js';
 import { sample } from './overlay.js';
 import { showTerms } from './terms.js';
 import { keyButton } from './dom.js';
+import { siftNotes } from './sift.js';
 
 const INK = { red: '赤字', pencil: '鉛筆', other: 'ほかの色' };
 
@@ -45,6 +46,7 @@ function renderFilters() {
       notes && select('colour', '色', Object.entries(INK)), notes && select('kind', '形', [['remark', '書き込み'], ['tick', 'チェック印']]),
       select('side', '左右', [['left', '左'], ['right', '右']]), page,
       !notes && select('position', '位置', entries(POSITION))),
+    notes && h('div', { class: 'q-tools' }, keyButton('ゴミを選り分ける', 'G', { class: 'btn', title: '鉛筆の印を画像で見て、ゴミをまとめて却下する', onclick: () => siftNotes() }), h('button', { type: 'button', class: 'btn', id: 'q-rejected', title: '却下した印を画像で見直し、「未」に戻す', onclick: () => siftNotes('rejected') })),
     index && keyButton('一覧と頁ごとの数', 'T', { class: 'btn', onclick: showTerms }));
 }
 
@@ -76,6 +78,8 @@ export function renderList() {
   const notes = S.mode === 'notes', list = visible(), all = pool(), uid = notes ? S.noteUid : S.uid;
   const current = notes ? noteBy(uid) : itemBy(uid), row = notes ? noteRow : itemRow;
   const hidden = current && !list.includes(current) && all.includes(current);
+  const gone = notes ? listedNotes(true).length : 0, tool = $('q-rejected');
+  if (tool) { tool.hidden = !gone; tool.textContent = `却下済み ${gone}件`; }
   replace($('queue-list'),
     hidden && [h('li', { class: 'q-note', role: 'presentation', text: '表示中の項目は絞り込みの対象外です' }), row(current)],
     list.map(row),

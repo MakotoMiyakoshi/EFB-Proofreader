@@ -157,3 +157,18 @@ def test_a_test_workspace_never_makes_a_return_version(env):
     sign_in(s, c)
     r = c.post("/api/exports", json={"ch": "ch01", "kinds": ["pdf"], "purpose": "candidate"}, headers=W)
     assert r.status_code == 409 and any(b["code"] == "test" for b in r.json()["error"]["detail"]["blockers"])
+
+
+def test_many_marks_change_at_once(env):
+    s, _, c = env
+    sign_in(s, c)
+    uids = [s.store.add_note("ch01", MARKED, 1, "left", "1", [10 * i, 10, 10 * i + 5, 20])["uid"] for i in range(3)]
+    url, ask = "/api/chapters/ch01/notes/status", {"request": "request-1", "status": "rejected", "notes": [[u, 0] for u in uids[:2]] + [[uids[2], 7]]}
+    r = c.post(url, json=ask, headers=W).json()
+    assert [n["status"] for n in r["notes"]] == ["rejected"] * 2 and r["left"] == 1  # the third had another revision
+    assert c.post(url, json=ask, headers=W).json() == r  # sent again because the answer was lost
+    assert [b["reason"] for b in c.get("/api/backups").json()["backups"]].count("sift") == 1
+    assert len(c.post("/api/undo", json={"request": "request-2"}, headers=W).json()["notes"]) == 2
+    assert c.post(url, json={**ask, "request": "request-3"}, headers=W).status_code == 409  # nothing left as it was
+    for bad in ({"status": "agreed", "request": "request-4", "notes": [[uids[0], 2]]}, {**ask, "notes": []}, {**ask, "notes": [[1]]}, {**ask, "notes": [["x", 1]]}):
+        assert c.post(url, json=bad, headers=W).status_code == 400

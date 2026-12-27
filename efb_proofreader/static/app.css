@@ -182,6 +182,15 @@ a.btn { color: inherit; border: 1px solid var(--line); border-radius: var(--r); 
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } .two section { border: 1px solid var(--line); background: var(--field); padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
 .keys { columns: 2 340px; column-gap: 30px; } .keys section { break-inside: avoid; margin-bottom: 14px; } .keys dl { display: grid; grid-template-columns: 150px 1fr; gap: 3px 8px; } .keys kbd { margin: 0; font-size: 12px; }
 
+/* many pencil marks at once */
+.dlg-full { width: min(1500px, 96vw); } .q-tools { display: flex; flex-wrap: wrap; gap: 4px; } .q-tools .btn { border: 1px solid var(--line); background: var(--field); } .q-tools [hidden] { display: none; }
+.sift { display: grid; gap: 6px; } .sift-head { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-left: 4px solid var(--ink-2); background: var(--bg); position: sticky; top: -18px; z-index: 1; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; } .tile { position: relative; padding: 0; border: 2px solid var(--line); background: #fff; display: grid; text-align: left; }
+.tile img { width: 100%; aspect-ratio: 20 / 13; object-fit: cover; display: block; } .tile > span { padding: 2px 6px; background: var(--panel); font-size: 12px; }
+.tile[aria-pressed=true] { border-color: var(--ink); } .tile[aria-pressed=true] img { opacity: .8; } .tile[aria-pressed=true]::after { content: "却下"; position: absolute; top: 4px; right: 4px; padding: 0 7px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 700; }
+.is-back .tile[aria-pressed=true]::after { content: "未に戻す"; } .is-back .tile[aria-pressed=true] img { opacity: 1; }
+.dlg-full .dlg-actions { position: sticky; bottom: -18px; padding: 10px 0; background: var(--panel); border-top: 1px solid var(--line); }
+
 /* narrower screens */
 @media (max-width: 2200px) { .row-id .pre { display: none; } }
 @media (max-width: 1500px) { .bar { gap: 6px; padding: 2px 5px; } .bar button { padding: 1px 5px; } #panel { padding: 7px 10px 8px; } .jp { font-size: 16px; line-height: 1.5; } textarea { font-size: 15px; } #actions { padding: 6px 10px 7px; gap: 5px; } .act { min-height: 32px; } #top { gap: 8px; } .meter { width: 60px; } }

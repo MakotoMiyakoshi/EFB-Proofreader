@@ -271,3 +271,60 @@ def test_snapshot_is_a_complete_database(store, tmp_path):
     assert c.item(uid)["decision"]["status"] == "accepted"
     assert json.dumps(c.history("item", uid)) == json.dumps(store.history("item", uid))
     c.close()
+
+
+def _old_notes(path):
+    """Turn a record into one of version 1, whose table does not know rejected marks."""
+    import sqlite3
+    c = sqlite3.connect(path, isolation_level=None)
+    c.execute("PRAGMA foreign_keys=OFF")
+    sql = c.execute("SELECT sql FROM sqlite_schema WHERE name='notes'").fetchone()[0]
+    c.execute(sql.replace("notes", "notes_old", 1).replace('"notes_old"', "notes_old").replace(", 'rejected'", ""))
+    c.execute("INSERT INTO notes_old SELECT * FROM notes")
+    c.execute("DROP TABLE notes")
+    c.execute("ALTER TABLE notes_old RENAME TO notes")
+    c.execute("CREATE INDEX notes_ch ON notes(ch, sheet)")
+    c.execute("UPDATE meta SET value='1' WHERE key='schema'")
+    c.execute("PRAGMA user_version=1")
+    c.close()
+
+
+def _store_with_notes(path, n=4):
+    s = Store(path, "test", durable=False)
+    s.ensure_chapter("ch01", "第1章", 1)
+    s.add_document(MARKED, "m.pdf", "m.pdf", 1, 3, {})
+    s.set_source("ch01", "marked", MARKED)
+    return s, [s.add_note("ch01", MARKED, 1, "left", "1", [10 * i, 10, 10 * i + 5, 20])["uid"] for i in range(n)]
+
+
+def test_record_of_version_1_is_upgraded_and_keeps_every_mark(tmp_path):
+    p = tmp_path / "efb.sqlite3"
+    s, uids = _store_with_notes(p)
+    s.set_note(uids[1], 0, "agreed", "書き起こし", "返信")
+    before, events = s.notes("ch01"), s.one("SELECT count(*) FROM events")[0]
+    s.close()
+    _old_notes(p)
+    s = Store(p, "test", durable=False)
+    assert s.notes("ch01") == before and s.one("SELECT count(*) FROM events")[0] == events
+    assert s.one("PRAGMA user_version")[0] == 2 and len(list(tmp_path.glob("efb.schema1-*.sqlite3"))) == 1
+    assert s.set_note(uids[0], 0, "rejected", None, None)["status"] == "rejected"
+    s.close()
+    Store(p, "test", durable=False).close()
+    assert len(list(tmp_path.glob("efb.schema1-*.sqlite3"))) == 1  # only once
+
+
+def test_many_marks_are_rejected_and_come_back_in_one_step(tmp_path):
+    s, uids = _store_with_notes(tmp_path / "efb.sqlite3")
+    s.set_note(uids[3], 0, "agreed", None, None)
+    assert s.set_notes([(u, 0) for u in uids], "rejected", "request-1") == uids[:3]  # the last one has changed since
+    assert s.set_notes([(u, 0) for u in uids], "rejected", "request-1") == uids[:3]  # the same request again does nothing more
+    n = s.counts("ch01")["notes"]
+    assert (n["total"], n["open"], n["agreed"], n["rejected"]) == (1, 0, 1, 3)
+    s.set_note(uids[0], 1, "open", None, None)
+    s.undo()  # that one step
+    r = s.undo(request="request-2")
+    assert [x["uid"] for x in r["notes"]] == uids[1:3] and all(x["status"] == "open" for x in r["notes"])
+    assert s.note(uids[0])["status"] == "rejected"  # touched since: left alone
+    assert [x["uid"] for x in s.undo(request="request-2")["notes"]] == uids[1:3]  # the answer was lost: nothing is undone twice
+    assert s.note(uids[3])["status"] == "agreed"
+    s.close()
