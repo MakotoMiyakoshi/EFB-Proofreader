@@ -184,3 +184,16 @@ def test_confirming_an_uncertain_place_leaves_the_item_accepted(env):
     assert r.status_code == 200, r.text
     it = r.json()["item"]
     assert it["decision"]["status"] == "accepted" and it["position"] == "verified" and it["exportable"] and not it["blocked"]
+
+
+def test_index_terms_are_accepted_apart_from_corrections(env):
+    s, app, c = env
+    sign_in(s, c)
+    u, = s.store.import_items("b", "e" * 64, [payload("X03", kind="index", target=None, term={"head": "見出し", "reading": "みだし"})])["uids"]
+    s.store.put_located(u, [anchor("clean", CLEAN), anchor("marked", MARKED)])
+    p = c.get("/api/chapters/ch01/bulk").json()
+    assert [r["uid"] for r in p["ready"]] == [1, 2] and [r["uid"] for r in p["index"]] == [u] and not p["single"]
+    s.backup = lambda *a, **k: None
+    assert c.post("/api/chapters/ch01/bulk", json={"items": p["ready"]}, headers=W).json() == {"accepted": 2, "left": 0}
+    assert s.store.item(u)["decision"]["status"] == "pending"
+    assert c.post("/api/chapters/ch01/bulk", json={"items": p["index"]}, headers=W).json() == {"accepted": 1, "left": 0}

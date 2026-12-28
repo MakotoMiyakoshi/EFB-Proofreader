@@ -44,23 +44,23 @@ export async function importFile(file) {
   return true;
 }
 
-/** Accept every pending item that needs no closer look. Resolves to true when something was accepted. */
+/** Accept every pending correction, or every index term, that needs no closer look. Resolves to true when something was accepted. */
 export async function bulkAccept(ch, title) {
   let p;
   try { p = await api.bulk(ch); } catch (e) { await failed('まとめて採用できませんでした', e); return false; }
-  const n = p.ready.length;
-  const yes = await dialog({
+  const n = p.ready.length, x = p.index.length;
+  const chosen = await dialog({
     title: `${title}　まとめて採用`, wide: true,
-    body: [h('div', { class: 'nums' }, count('まとめて採用する候補', n), count('1件ずつ見る候補', p.single.length, 'warn')),
-      h('p', { text: n ? '左の候補を、訂正案のまま採用します。紙面で自動で見つけた位置も、確認済みとして扱います。' : 'まとめて採用できる候補はありません。' }),
+    body: [h('div', { class: 'nums' }, count('訂正の候補', n), count('索引の候補', x), count('1件ずつ見る候補', p.single.length, 'warn')),
+      h('p', { text: n || x ? '下のボタンで選んだほうだけを、候補のまま採用します。紙面で自動で見つけた位置も、確認済みとして扱います。' : 'まとめて採用できる候補はありません。' }),
       p.single.length > 0 && h('section', null, h('h3', { text: '未判定のまま残す候補' }), h('div', { class: 'scroll' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, ['ID', '頁', '理由'].map((t) => h('th', { scope: 'col', text: t })))),
         h('tbody', null, p.single.map((r) => h('tr', null, h('td', { text: r.id }), h('td', { text: r.printed || '—' }), h('td', { text: r.why }))))))),
-      n > 0 && h('p', { class: 'dim', text: '始める前に自動でバックアップします。採用したあとも、1件ずつ判定を変えられます。' })],
-    actions: [{ label: n ? 'やめる' : '閉じる', value: false }, ...(n ? [{ label: `${n}件を採用する`, value: true, primary: true }] : [])],
+      n + x > 0 && h('p', { class: 'dim', text: '始める前に自動でバックアップします。採用したあとも、1件ずつ判定を変えられます。' })],
+    actions: [{ label: n || x ? 'やめる' : '閉じる', value: null }, ...(x ? [{ label: `索引${x}件を採用する`, value: p.index, primary: !n }] : []), ...(n ? [{ label: `訂正${n}件を採用する`, value: p.ready, primary: true }] : [])],
   });
-  if (!yes) return false;
-  toast(`${n}件を採用しています。数十秒かかることがあります。`, 'warn');
-  try { const r = await api.bulkAccept(ch, p.ready); toast(`${r.accepted}件を採用しました。${r.left ? `${r.left}件は変更があったため、そのまま残しました。` : ''}`, r.left ? 'warn' : 'info'); } catch (e) { await failed('まとめて採用できませんでした', e); }
+  if (!chosen) return false;
+  toast(`${chosen.length}件を採用しています。数十秒かかることがあります。`, 'warn');
+  try { const r = await api.bulkAccept(ch, chosen); toast(`${r.accepted}件を採用しました。${r.left ? `${r.left}件は変更があったため、そのまま残しました。` : ''}`, r.left ? 'warn' : 'info'); } catch (e) { await failed('まとめて採用できませんでした', e); }
   return true;
 }
 
