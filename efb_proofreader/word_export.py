@@ -23,7 +23,7 @@ Row (dict). Keys marked * are never read by build_submission.
     before, after   str, unchanged text around the place; shown in grey as context
     reason    * str
     priority  * str
-    decision    "pending" | "accepted" | "rejected" | "held", required; only "accepted" rows are submitted
+    decision    "pending" | "accepted" | "rejected" | "held" | "withdrawn", required; only "accepted" rows are submitted
     reply       str, answer to the publisher; required for kind "query" and "reply"
     where       "pdf+word" (PDF併記) | "word_only" (別紙のみ) | "pdf" (only in the annotated PDF:
                 left out of the submission unless full=True); required for submission
@@ -81,7 +81,7 @@ _NSMAP = {"w": W, "r": R, "m": math_omml.OMML_NS, "wp": WP, "a": A, "pic": PIC}
 TEST_MARK = "試験出力・返送不可"
 INTERNAL_MARK = "内部資料・出版社へ送らない"
 KIND_LABELS = {"replace": "置換", "delete": "削除", "insert": "挿入", "underline": "下線", "equation": "数式", "index": "索引", "query": "照会", "reply": "回答"}
-DECISION_LABELS = {"pending": "未判定", "accepted": "採用", "rejected": "却下", "held": "保留"}
+DECISION_LABELS = {"pending": "未判定", "accepted": "採用", "rejected": "却下", "held": "保留", "withdrawn": "取り下げ"}
 WHERE_LABELS = {"pdf+word": "PDF併記", "word_only": "別紙のみ", "pdf": "PDF併記"}
 SIDE_LABELS = {"left": "左", "right": "右", "single": "片頁"}
 _SIDE_ORDER = {"left": 0, "single": 0, "right": 1}

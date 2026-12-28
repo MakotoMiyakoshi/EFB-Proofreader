@@ -517,6 +517,7 @@ class Store:
             if r is None:
                 raise StoreError("no_conflict", "この競合はすでに処理されています。", None, 404)
             uid = None
+            self._untouched(c, r["item_uid"], actor)
             if use_incoming:
                 old = c.execute("SELECT * FROM items WHERE uid=?", (r["item_uid"],)).fetchone()
                 uid = self._insert_item(c, json.loads(r["payload"]), old["origin"], r["import_id"],
@@ -524,7 +525,26 @@ class Store:
                 c.execute("UPDATE items SET superseded=1 WHERE project=? AND ext_id=? AND uid<>?", (old["project"], old["ext_id"], uid))
             c.execute("UPDATE import_conflicts SET state=? WHERE id=?", ("replaced" if use_incoming else "kept", conflict_id))
             self._event(c, "item", r["item_uid"], "resolve_import", None, {"conflict": conflict_id, "new_uid": uid}, actor)
+            if uid is not None:
+                self._event(c, "item", uid, "supersede", self._snapshot(c, r["item_uid"]), self._snapshot(c, uid), actor)
             return uid
+
+    @staticmethod
+    def _untouched(c: sqlite3.Connection, uid: int, actor: str) -> None:
+        """Whoever is not the user changes a candidate only as long as the user has done nothing with it."""
+        if actor != "user" and c.execute("SELECT 1 FROM events WHERE entity='item' AND entity_uid=? AND actor='user' LIMIT 1", (uid,)).fetchone():
+            raise StoreError("touched", "この候補には、すでに本人の操作があります。", uid, 409)
+
+    def withdraw(self, uid: int, note: str, actor: str = "user") -> None:
+        """Take an undecided candidate out of the work. It leaves the lists and the outputs and stays in the record; this is no judgement of the user."""
+        with self.tx() as c:
+            before = self._snapshot(c, uid)
+            if before["decision"]["status"] != "pending":
+                raise StoreError("decided", "採否の決まった候補は取り下げられません。", uid, 409)
+            self._untouched(c, uid, actor)
+            if not c.execute("UPDATE items SET superseded=1 WHERE uid=? AND superseded=0", (uid,)).rowcount:
+                raise StoreError("no_item", "その候補は一覧にありません。", uid, 404)
+            self._event(c, "item", uid, "withdraw", before, None, actor, note=note)
 
     def create_item(self, payload: dict, anchors: list[dict], origin: str = "user", accept: bool = False, actor: str = "user", session: str | None = None,
                     request: str | None = None) -> int:
@@ -747,13 +767,25 @@ class Store:
                  "FROM items i JOIN decisions d ON d.item_uid=i.uid ")
 
     def items(self, ch: str) -> list[dict]:
+        out = self._items(ch, "i.superseded=0")
+        _flag_duplicates(out)
+        return out
+
+    def withdrawn(self, ch: str) -> list[dict]:
+        """Candidates taken out of the work without a successor, each with when, by whom and why."""
+        out = self._items(ch, "i.superseded=1 AND NOT EXISTS(SELECT 1 FROM items n WHERE n.project=i.project AND n.ext_id=i.ext_id AND n.version>i.version)")
+        for i in out:
+            e = self.query("SELECT ts, actor, note FROM events WHERE entity='item' AND entity_uid=? AND action='withdraw' ORDER BY id DESC LIMIT 1", (i["uid"],))
+            i["withdrawn"] = dict(e[0]) if e else {"ts": "", "actor": "", "note": ""}
+        return out
+
+    def _items(self, ch: str, which: str) -> list[dict]:
         with self._lock:
             src = self.sources(ch)
             anchors: dict[int, dict[str, dict]] = {}
             for a in self.query("SELECT a.* FROM anchors a JOIN items i ON i.uid=a.item_uid WHERE i.ch=?", (ch,)):
                 anchors.setdefault(a["item_uid"], {})[a["doc"]] = self._anchor_dict(a)
-            out = [self._item_dict(r, anchors.get(r["uid"], {}), src) for r in self.query(self._ITEM_SQL + "WHERE i.ch=? AND i.superseded=0", (ch,))]
-        _flag_duplicates(out)
+            out = [self._item_dict(r, anchors.get(r["uid"], {}), src) for r in self.query(self._ITEM_SQL + f"WHERE i.ch=? AND {which}", (ch,))]
         out.sort(key=_reading_order)
         return out
 

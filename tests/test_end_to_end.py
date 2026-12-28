@@ -1,8 +1,10 @@
 """From two proof files to a checked return file, with real worker processes. Uses the invented demo spread."""
 
 import hashlib
+import html
 import json
 import time
+import zipfile
 
 import pymupdf
 import pytest
@@ -102,6 +104,34 @@ def test_import_decide_export_and_check(ready):
         out.file(res["files"][0]["id"])
 
 
+def test_new_wording_under_a_known_id_starts_pending_and_is_located(ready):
+    s, *_ = ready
+    old = next(i for i in s.store.items("ch01") if i["id"] == "E03")
+    row = {**BASE, **{k: old[k] for k in BASE if k in old}, "id": "E03", "kind": "insert", "quote": old["quote"], "edge": "after", "target": "直した挿入文"}
+    p = s.import_preview("e2.jsonl", json.dumps(row, ensure_ascii=False).encode())
+    assert not p["errors"], p["errors"]
+    s.import_commit(p["token"], False)
+    [c] = s.store.open_conflicts("ch01")
+    r = s.resolve_conflict(c["id"], True)
+    assert r["job"] and not s.store.open_conflicts("ch01")
+    settle(s)
+    new = next(i for i in s.store.items("ch01") if i["id"] == "E03")
+    assert new["uid"] == r["item"]["uid"] != old["uid"] and new["decision"]["status"] == "pending" and new["target"] == "直した挿入文"
+    assert new["position"] == "proposed" and new["anchors"]["marked"]["rect"] == old["anchors"]["marked"]["rect"]
+    s.store.withdraw(new["uid"], "紙面ではすでに直っていた")
+    out = Outputs(s)
+    v = out.survey("ch01")
+    assert new["uid"] not in v["included"] and "E03" not in {x["id"] for x in v["excluded"]}
+    res = wait(out.start("ch01", ["submission", "excel"], "trial"), 240)
+    texts = {}
+    for f in res["files"]:
+        path = out.file(f["id"])[0]
+        with zipfile.ZipFile(path) as z:
+            texts[path.suffix] = html.unescape("".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xml")))
+    assert "直した挿入文" not in texts[".docx"]
+    assert [t for t in ("直した挿入文", "取り下げ", "紙面ではすでに直っていた") if t not in texts[".xlsx"]] == []
+
+
 def test_selection_on_the_scan_becomes_a_correction(ready):
     s, *_ = ready
     src = s.store.sources("ch01")
@@ -118,6 +148,9 @@ def test_selection_on_the_scan_becomes_a_correction(ready):
     s.store.set_leaf(src["marked"], 2, "left", printed="前4")
     row = out._rows([box], [], {}, {box["id"]: "M1"})[0]
     assert row["printed"] == "前4" and row["current"]
+    for locator, shown in (("ab02-76-0123abcd", ""), ("用語", ""), ("図 2-3 の説明", "図 2-3 の説明")):  # keys of the source file are no landmark
+        row = out._rows([{**i, "locator": locator}], [], {}, {i["id"]: "M2"})[0]
+        assert row["landmark"] == shown and row["internal"].get("候補の所在") == (None if shown else locator)
 
 
 def test_bulk_accept_leaves_out_what_needs_a_look(ready):

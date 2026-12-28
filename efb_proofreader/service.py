@@ -635,7 +635,7 @@ class Service:
             self._previews.popitem(last=False)
         return {"token": token, "name": name, **res}
 
-    def import_commit(self, token: str, allow_partial: bool) -> dict:
+    def import_commit(self, token: str, allow_partial: bool, actor: str = "user") -> dict:
         p = self._previews.get(token)
         if p is None:
             raise StoreError("no_preview", "確認画面の有効期限が切れました。ファイルを選び直してください。", None, 409)
@@ -644,12 +644,21 @@ class Service:
         if not p["payloads"]:
             raise StoreError("nothing", "取り込める候補がありません。")
         self.backup("import")
-        res = self.store.import_items(p["name"], p["sha"], p["payloads"])
+        res = self.store.import_items(p["name"], p["sha"], p["payloads"], actor=actor)
         del self._previews[token]
         job = None
         for ch in sorted({x["chapter"] for x in p["payloads"]}):
             job = self.start_job("locate", ch, lambda j, ch=ch: self._locate(j, ch), exclusive=False)
         return {**{k: res[k] for k in ("added", "same", "conflicts")}, "job": job.as_dict() if job else None}
+
+    def resolve_conflict(self, cid: int, use_incoming: bool, actor: str = "user") -> dict:
+        """Keep the stored candidate or take the new wording, whose place is then looked for."""
+        uid = self.store.resolve_conflict(cid, use_incoming, actor)
+        if uid is None:
+            return {"item": None}
+        item = self.store.item(uid)
+        job = self.start_job("locate", item["chapter"], lambda j: self._locate(j, item["chapter"]), exclusive=False)
+        return {"item": item, "job": job.as_dict()}
 
     # ---- pictures and text ------------------------------------------------------------------
 

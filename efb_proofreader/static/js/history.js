@@ -5,7 +5,7 @@ import { dialog } from './dialog.js';
 import { STATUS, dateTime } from './labels.js';
 
 const ACTION = { create: '登録', import: '取り込み', accept: '採用', reject: '却下', hold: '保留', reset: '未判定に戻す', edit: '修正', anchor: '位置', undo: '取消', conflict: '競合（保存されなかった版）', locate: '位置の自動検索', supersede: '新しい版に交代' };
-const WHO = { user: '', app: '自動', import: '取り込み' };
+const WHO = { user: '', app: '自動', import: '取り込み', claude: 'Claude' };
 const wording = (s) => { const d = (s && (s.decision || s)) || {}, f = d.final || {}; return [d.status && STATUS[d.status] ? STATUS[d.status].label : '', f.term ? [f.term.head, f.term.reading].filter(Boolean).join('／') : f.target].filter(Boolean).join('：'); };
 export async function showHistory(item) {
   let list, error;

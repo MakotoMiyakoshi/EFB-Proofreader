@@ -124,6 +124,7 @@ def test_reimport_is_idempotent_and_changes_become_conflicts(store):
     items = store.items("ch01")
     assert [i["uid"] for i in items] == [new] and items[0]["decision"]["status"] == "pending"
     assert store.import_items("b.jsonl", "e" * 64, [changed, payload()])["same"] == 2
+    assert [e["action"] for e in store.history("item", new)] == ["supersede"]
 
 
 def test_import_is_all_or_nothing(store):
@@ -355,3 +356,31 @@ def test_many_marks_are_rejected_and_come_back_in_one_step(tmp_path):
     assert [x["uid"] for x in s.undo(request="request-2")["notes"]] == uids[1:3]  # the answer was lost: nothing is undone twice
     assert s.note(uids[3])["status"] == "agreed"
     s.close()
+
+
+def test_withdrawn_candidate_leaves_the_work_and_stays_in_the_record(store):
+    a, b = add(store, payload("X01"), payload("X02"))
+    store.withdraw(a, "すでに直っていた", actor="claude")
+    assert [i["id"] for i in store.items("ch01")] == ["X02"]
+    [w] = store.withdrawn("ch01")
+    assert w["id"] == "X01" and w["decision"]["status"] == "pending" and (w["withdrawn"]["actor"], w["withdrawn"]["note"]) == ("claude", "すでに直っていた")
+    assert store.import_items("c.jsonl", "d" * 64, [payload("X01")])["same"] == 1 and len(store.items("ch01")) == 1  # the same content does not bring it back
+    with pytest.raises(StoreError):
+        store.withdraw(a, "", actor="claude")
+    with pytest.raises(StoreError):
+        store.undo()  # nothing the user has done
+
+
+def test_only_the_user_changes_what_the_user_has_worked_on(store):
+    [a] = add(store, payload("X01"))
+    store.decide(a, "accept", 0)
+    with pytest.raises(StoreError):
+        store.withdraw(a, "", actor="user")
+    store.decide(a, "reset", 1)
+    store.import_items("b.jsonl", "e" * 64, [payload("X01", target="別の語")])
+    [k] = store.open_conflicts("ch01")
+    for act in (lambda: store.withdraw(a, "", actor="claude"), lambda: store.resolve_conflict(k["id"], True, actor="claude")):
+        with pytest.raises(StoreError) as e:
+            act()
+        assert e.value.code == "touched"
+    assert [i["target"] for i in store.items("ch01")] == ["新しい語"] and store.resolve_conflict(k["id"], True)

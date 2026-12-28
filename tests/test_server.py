@@ -85,6 +85,19 @@ def test_paths_cannot_leave_the_workspace(env):
         assert c.get(p).status_code in (400, 404), p
 
 
+def test_changes_by_claude_are_marked_and_stop_where_the_user_has_worked(env):
+    s, _, c = env
+    sign_in(s, c)
+    n = len(s.store.items("ch01"))
+    gone = s.store.import_items("w.jsonl", "9" * 64, [{**json.loads(s.store.query("SELECT payload FROM items WHERE uid=1")[0]["payload"]), "id": "W01"}])["uids"][0]
+    assert c.post(f"/api/items/{gone}/withdraw", json={"reason": "誤り", "by": "claude"}, headers=W).status_code == 200
+    assert len(s.store.items("ch01")) == n and s.store.history("item", gone)[-1]["actor"] == "claude"
+    c.post("/api/items/1/decision", json={"action": "hold", "revision": 0}, headers=W)
+    c.post("/api/items/1/decision", json={"action": "reset", "revision": 1}, headers=W)
+    r = c.post("/api/items/1/withdraw", json={"reason": "誤り", "by": "claude"}, headers=W)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "touched" and len(s.store.items("ch01")) == n
+
+
 def test_decide_conflict_and_undo_over_http(env):
     s, _, c = env
     sign_in(s, c)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 import unicodedata
@@ -23,6 +24,7 @@ KINDS = {"pdf": ("注釈入りPDF", ".pdf"), "submission": ("訂正一覧_提出
 PURPOSES = ("preview", "trial", "candidate")
 REASONS = {"version": "別の版に対する判断です。現在の版で確かめてください。", "position": "紙面での位置が確認されていません。位置を確認するか、「別紙のみ」にしてください。"}
 MIN_FREE = 500_000_000
+_NO_PLACE = re.compile(r"[A-Za-z]+\d*-\d+-[0-9a-f]{6,}|用語|訳注|下線|出版社の照会")
 
 
 def _short(item_id: str) -> str:
@@ -34,6 +36,12 @@ def _names(items: list[dict]) -> dict[str, str]:
     """The one name every output uses for an item: without the chapter where that stays unique."""
     n = Counter(_short(i["id"]) for i in items)
     return {i["id"]: _short(i["id"]) if n[_short(i["id"])] == 1 else i["id"] for i in items}
+
+
+def _locator(item: dict) -> str:
+    """What the list of candidates says about the place, if it helps a reader: no key of the source file, no kind of correction."""
+    text = item["locator"] or ""
+    return "" if _NO_PLACE.fullmatch(text) else text
 
 
 def _landmark(a: dict) -> str:
@@ -122,14 +130,14 @@ class Outputs:
             text = f.get("target", "")
             rows.append({
                 "id": names[i["id"]], "kind": kind, "chapter": i["chapter"], "sheet": a.get("sheet"), "side": a.get("side") or i["side"], "printed": pages.get((a.get("sheet"), a.get("side"))) or a.get("printed") or i["printed"],
-                "line_no": a.get("line_no"), "landmark": i["locator"] or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"] or ("（PDFに枠で示した箇所）" if kind == "query" and a and _framed(a) and i["decision"]["route"] != "word" else ""),
+                "line_no": a.get("line_no"), "landmark": _locator(i) or ("" if a.get("line_no") or i["before"] or i["after"] else _landmark(a)), "english": i["english"], "current": "" if kind == "insert" else i["quote"] or ("（PDFに枠で示した箇所）" if kind == "query" and a and _framed(a) and i["decision"]["route"] != "word" else ""),
                 "corrected": term.get("head", "") if kind == "index" else ("" if kind in ("query", "delete", "underline") else text),
                 "before": (i["before"] + i["quote"] if i["edge"] == "after" else i["before"]) if kind == "insert" else i["before"],
                 "after": (i["quote"] + i["after"] if i["edge"] == "before" else i["after"]) if kind == "insert" else i["after"],
-                "reason": i["reason"], "priority": i["priority"], "decision": i["decision"]["status"], "reply": text if kind == "query" else "",
+                "reason": i["reason"], "priority": i["priority"], "decision": "withdrawn" if i.get("withdrawn") else i["decision"]["status"], "reply": text if kind == "query" else "",
                 "where": "pdf" if route == "pdf" or (kind == "index" and route == "both") else "word_only" if route == "word" else "pdf+word",
-                "equation": {"number": i["locator"] or "", "range": "", "symbol": "", "tex": f.get("tex", ""), "instruction": text, "image_path": crops.get(i["uid"])} if kind == "equation" else None,
-                "internal": {"全体での番号": i["id"], "位置": i["position"], "由来": i["source"], **({"読み": term.get("reading", ""), "英語": term.get("en", "")} if kind == "index" else {})}})
+                "equation": {"number": _locator(i), "range": "", "symbol": "", "tex": f.get("tex", ""), "instruction": text, "image_path": crops.get(i["uid"])} if kind == "equation" else None,
+                "internal": {"全体での番号": i["id"], "位置": i["position"], "由来": i["source"], **({"取り下げ": " ".join(str(v) for v in i["withdrawn"].values())} if i.get("withdrawn") else {}), **({"候補の所在": i["locator"]} if i["locator"] and not _locator(i) else {}), **({"読み": term.get("reading", ""), "英語": term.get("en", "")} if kind == "index" else {})}})
         for n in notes:
             rows.append({"id": f"R{n['uid']:03d}", "kind": "reply", "chapter": n["chapter"], "sheet": n["sheet"], "side": n["side"], "printed": pages.get((n["sheet"], n["side"])) or n["printed"], "line_no": None,
                          "landmark": n["near_text"] or "", "english": "", "current": n["transcription"], "corrected": "", "before": "", "after": "", "reason": "", "priority": "",
@@ -162,11 +170,11 @@ class Outputs:
                 if w.run("sha256", getattr(files, role)) != now_src.get(role):
                     raise StoreError("input_changed", "入力ファイルが、読み込んだときから変わっています。プログラムを起動し直して確かめてください。", {"role": role}, 409)
         with store._lock:  # one consistent reading; later changes belong to the next export
-            items, survey, src, notes_now = store.items(ch), self.survey(ch), store.sources(ch), store.notes(ch)
+            items, gone, survey, src, notes_now = store.items(ch), store.withdrawn(ch), self.survey(ch), store.sources(ch), store.notes(ch)
         if purpose == "candidate" and survey["blockers"]:
             raise StoreError("blocked", "返送候補はまだ作れません。" + " ".join(x["message"] for x in survey["blockers"]), {"blockers": survey["blockers"]}, 409)
         chosen = [i for i in items if i["exportable"]]
-        names = _names(items)
+        names = _names(items + gone)
         replies = [n for n in notes_now if n["status"] == "replied"]
         real = ws.kind == "production" and purpose == "candidate"
         stamp = None if real else "試験出力・返送不可" if ws.kind != "production" else "確認用・返送不可"
@@ -189,7 +197,7 @@ class Outputs:
                                    for i in chosen if i["decision"]["route"] != "word"] + [{"note": n["uid"], "id": f"R{n['uid']:03d}", "revision": n["revision"], "kind": "reply", "sheet": n["sheet"], "rect": n["rect"]} for n in replies]
                         pdf_name = name
                     else:
-                        rows_items = items if k != "submission" else [i for i in chosen]
+                        rows_items = [i for i in chosen] if k == "submission" else items + gone if k == "excel" else items
                         crops = self._crops(src.get("marked"), rows_items, tmp)
                         rows = self._rows(rows_items, replies if k == "submission" else notes_now if k == "excel" else replies, crops, names)
                         meta = {"workspace": ws.kind if real or ws.kind != "production" else "test", "chapter": ch, "chapter_title": next(c["title"] for c in store.chapters() if c["ch"] == ch),

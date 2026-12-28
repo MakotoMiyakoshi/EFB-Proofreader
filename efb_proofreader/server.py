@@ -230,6 +230,11 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
             raise StoreError("bad_place", "場所が指定されていません。")
         return {"item": await call(s.move_anchor, r.path_params["uid"], {**b, "session": _session(r)})}
 
+    async def withdraw(r):
+        b = await body(r)
+        await call(s.store.withdraw, r.path_params["uid"], str(b.get("reason", "")), _by(b))
+        return {"ok": True}
+
     async def history(r):
         return {"events": await call(s.store.history, "item", r.path_params["uid"])}
 
@@ -309,12 +314,11 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
 
     async def import_commit(r):
         b = await body(r)
-        return await call(s.import_commit, str(b.get("token", "")), bool(b.get("allow_partial")))
+        return await call(s.import_commit, str(b.get("token", "")), bool(b.get("allow_partial")), _by(b))
 
     async def resolve_conflict(r):
         b = await body(r)
-        uid = await call(s.store.resolve_conflict, r.path_params["cid"], bool(b.get("use_incoming")))
-        return {"item": await call(s.store.item, uid) if uid else None}
+        return await call(s.resolve_conflict, r.path_params["cid"], bool(b.get("use_incoming")), _by(b))
 
     async def job(r):
         return {"job": s.job(r.path_params["jid"])}
@@ -391,6 +395,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         Route("/api/doc/{sha}/sheet/{n:int}/image", api(image)), Route("/api/doc/{sha}/sheet/{n:int}/text", api(text)),
         Route("/api/items", api(new_item), methods=["POST"]), Route("/api/items/{uid:int}/decision", api(decide), methods=["POST"]),
         Route("/api/items/{uid:int}/anchor", api(anchor), methods=["POST"]), Route("/api/items/{uid:int}/history", api(history)),
+        Route("/api/items/{uid:int}/withdraw", api(withdraw), methods=["POST"]),
         Route("/api/notes", api(new_note), methods=["POST"]), Route("/api/notes/{uid:int}", api(set_note), methods=["POST"]),
         Route("/api/undo", api(undo), methods=["POST"]), Route("/api/position", api(position), methods=["POST"]), Route("/api/settings", api(settings), methods=["POST"]),
         Route("/api/math", api(math), methods=["POST"]),
@@ -414,6 +419,11 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
     app = Starlette(routes=routes, exception_handlers={HTTPException: not_found})
     app.add_middleware(Guard, secret=secret, kind=s.ws.kind, port=s.ws.port)
     return app
+
+
+def _by(b: dict) -> str:
+    """Who acts: the user, unless the caller states that it works for them."""
+    return "claude" if b.get("by") == "claude" else "user"
 
 
 def _session(request: Request) -> str | None:
