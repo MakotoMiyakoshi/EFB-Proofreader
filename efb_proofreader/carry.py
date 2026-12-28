@@ -58,7 +58,7 @@ def carry(source_db: Path, source_kind: str, target: Store) -> dict:
                     d = i["decision"]
                     action = _ACTION.get(d["status"]) or ("edit" if d["edited"] else None)
                     if action:
-                        target.decide(uid, action, 0, final=d["final"], route=d["route"], actor="carry")
+                        target.decide(uid, action, 0, final=d["final"], route=d["route"], actor="carry", note=f"{source_kind}: {i['id']}")
                     report["carried" if _same(i, target.item(uid)) else "different"].append(i["id"])
             return report
         finally:

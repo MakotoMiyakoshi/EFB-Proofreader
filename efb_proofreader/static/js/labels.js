@@ -14,7 +14,7 @@ export const NOTE_STATUS = {
 };
 export const POSITION = {
   missing: { label: '位置なし', help: '紙面で文字を選び、P で指定してください。' },
-  ambiguous: { label: '候補が複数', help: '同じ語が複数あります。紙面で正しい箇所を選び、P で指定してください。' },
+  ambiguous: { label: '位置の確認が必要', drawn: '紙面の印が正しい場所なら V、違うなら正しい箇所を選んで P を押してください。', help: '同じ語が複数あります。紙面で正しい箇所を選び、P で指定してください。' },
   proposed: { label: '仮の位置', help: '紙面の枠が正しければ、採用と同時に確認済になります。' },
   verified: { label: '位置確認済', help: '' },
   stale: { label: '位置の再確認', help: '版が変わりました。紙面で確かめてください。' },

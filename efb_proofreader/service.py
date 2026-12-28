@@ -651,9 +651,9 @@ class Service:
             job = self.start_job("locate", ch, lambda j, ch=ch: self._locate(j, ch), exclusive=False)
         return {**{k: res[k] for k in ("added", "same", "conflicts")}, "job": job.as_dict() if job else None}
 
-    def resolve_conflict(self, cid: int, use_incoming: bool, actor: str = "user") -> dict:
+    def resolve_conflict(self, cid: int, use_incoming: bool, actor: str = "user", asked: str = "") -> dict:
         """Keep the stored candidate or take the new wording, whose place is then looked for."""
-        uid = self.store.resolve_conflict(cid, use_incoming, actor)
+        uid = self.store.resolve_conflict(cid, use_incoming, actor, asked)
         if uid is None:
             return {"item": None}
         item = self.store.item(uid)

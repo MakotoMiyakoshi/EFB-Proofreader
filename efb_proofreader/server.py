@@ -40,6 +40,8 @@ class Decision(Body):
     final: dict[str, Any] | None = None
     route: Literal["both", "pdf", "word"] | None = None
     seen: dict[str, Any] | None = None
+    by: Literal["user", "claude"] = "user"
+    note: str = Field(default="", max_length=400)
 
 
 class Range(Body):
@@ -218,7 +220,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
 
     async def decide(r):
         b = await body(r, Decision)
-        return {"item": await call(lambda: s.store.decide(r.path_params["uid"], b["action"], b["revision"], b["final"], b["route"], b["seen"], session=_session(r)))}
+        return {"item": await call(lambda: s.store.decide(r.path_params["uid"], b["action"], b["revision"], b["final"], b["route"], b["seen"], _by(b), _session(r), b["note"]))}
 
     async def new_item(r):
         b = await body(r, NewItem)
@@ -318,7 +320,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
 
     async def resolve_conflict(r):
         b = await body(r)
-        return await call(s.resolve_conflict, r.path_params["cid"], bool(b.get("use_incoming")), _by(b))
+        return await call(s.resolve_conflict, r.path_params["cid"], bool(b.get("use_incoming")), _by(b), str(b.get("asked", "")))
 
     async def job(r):
         return {"job": s.job(r.path_params["jid"])}

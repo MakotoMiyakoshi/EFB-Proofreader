@@ -20,7 +20,9 @@ export const itemBy = (uid) => S.items.find((i) => i.uid === uid) || null;
 export const noteBy = (uid) => S.notes.find((n) => n.uid === uid) || null;
 export const currentItem = () => (S.mode === 'notes' ? null : itemBy(S.uid));
 export const currentNote = () => (S.mode === 'notes' ? noteBy(S.noteUid) : null);
-export const isUnfinished = (i) => i.decision.status === 'pending' || i.decision.status === 'held' || !!i.decision.needs_recheck;
+/** Accepted, but kept out of the PDF until its place has been confirmed. */
+const needsPlace = (i) => i.decision.status === 'accepted' && (i.blocked || []).includes('position');
+export const isUnfinished = (i) => i.decision.status === 'pending' || i.decision.status === 'held' || !!i.decision.needs_recheck || needsPlace(i);
 export const noteUnfinished = (n) => n.status === 'open' || n.status === 'held' || n.status === 'needs_reply';
 export const sheetInfo = (doc, sheet) => S.chapter[doc].sheets.find((s) => s.sheet === sheet) || null;
 
@@ -106,7 +108,7 @@ export function nextUnfinished(uid, mode = S.mode) {
   const all = pool(mode), shown = new Set(visible(mode).map((x) => x.uid));
   const at = placeOf(uid, all, mode), order = [...all.slice(Math.floor(at) + 1), ...all.slice(0, Math.max(Math.ceil(at), 0))].filter((x) => shown.has(x.uid));
   const status = (x) => (mode === 'notes' ? x.status : x.decision.status);
-  const fresh = (x) => (mode === 'notes' ? x.status === 'open' : status(x) === 'pending' || x.decision.needs_recheck);
+  const fresh = (x) => (mode === 'notes' ? x.status === 'open' : status(x) === 'pending' || x.decision.needs_recheck || needsPlace(x));
   return order.find(fresh) || order.find((x) => (mode === 'notes' ? noteUnfinished(x) : status(x) === 'held')) || null;
 }
 /** Neighbour in the visible list, also when the current one is hidden by the filter. */

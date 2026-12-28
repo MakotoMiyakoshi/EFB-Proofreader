@@ -71,14 +71,15 @@ function where(item) {
   return [item.printed ? `印刷頁 ${item.printed}` : '印刷頁 不明', a || item.sheet ? `PDF面 ${a ? a.sheet : item.sheet}` : 'PDF面 不明', item.side && SIDE[item.side], a && a.line_no && `${a.line_no}行`, item.locator].filter(Boolean).join('　');
 }
 function positionLine(item) {
-  const p = POSITION[item.position], a = item.anchors && (item.anchors.marked || item.anchors.clean), facts = [];
+  const m = item.anchors && item.anchors.marked, drawn = !!m && (m.quads || []).length > 0;
+  const p = POSITION[item.position], help = (drawn && p.drawn) || p.help, a = m || (item.anchors && item.anchors.clean), facts = [];
   if (a && a.method === 'manual') facts.push('手で指定');
   else if (a && a.score !== undefined && a.score !== null) facts.push(`文字の一致 ${Math.round(a.score * 100)}%`);
   const drift = a ? a.residual_pt ?? a.residual : null;
   if (drift !== null && drift !== undefined && a.method !== 'manual') facts.push(`ずれ ${Number(drift).toFixed(1)} pt`);
   const quiet = item.position === 'verified' || item.position === 'proposed'; // the others need an action, so they explain it
-  return h('div', { class: `pos pos-${item.position}`, title: p.help || null }, h('b', { text: p.label }), h('span', { class: 'dim', text: quiet ? facts.join('・') : p.help }),
-    (item.position === 'proposed' || item.position === 'stale') && item.anchors && item.anchors.marked && keyButton('位置を確認', 'V', { class: 'mini', onclick: () => act.verify() }));
+  return h('div', { class: `pos pos-${item.position}`, title: help || null }, h('b', { text: p.label }), h('span', { class: 'dim', text: quiet ? facts.join('・') : help }),
+    (item.position === 'proposed' || item.position === 'stale' || item.position === 'ambiguous') && drawn && keyButton('位置を確認', 'V', { class: 'mini', onclick: () => act.verify() }));
 }
 
 const ROUTES = [['both', 'PDFの注釈と別紙'], ['pdf', 'PDFの注釈だけ'], ['word', '別紙だけ']];

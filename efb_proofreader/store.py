@@ -510,23 +510,25 @@ class Store:
         return [{"id": r["id"], "item_uid": r["item_uid"], "ext_id": r["ext_id"], "existing": json.loads(r["old"]), "incoming": json.loads(r["payload"])}
                 for r in self.query("SELECT k.*, i.ext_id, i.payload AS old FROM import_conflicts k JOIN items i ON i.uid=k.item_uid WHERE k.state='open' AND i.ch=? ORDER BY k.id", (ch,))]
 
-    def resolve_conflict(self, conflict_id: int, use_incoming: bool, actor: str = "user") -> int | None:
-        """Keep the old candidate, or add the new wording as a further version that starts undecided. The old one stays in the record."""
+    def resolve_conflict(self, conflict_id: int, use_incoming: bool, actor: str = "user", asked: str = "") -> int | None:
+        """Keep the old candidate, or add the new wording as a further version that starts undecided. The old one stays in the record.
+        `asked`: where the user asked for this change of a candidate they have already worked on."""
         with self.tx() as c:
             r = c.execute("SELECT * FROM import_conflicts WHERE id=? AND state='open'", (conflict_id,)).fetchone()
             if r is None:
                 raise StoreError("no_conflict", "この競合はすでに処理されています。", None, 404)
             uid = None
-            self._untouched(c, r["item_uid"], actor)
+            if not asked.strip():
+                self._untouched(c, r["item_uid"], actor)
             if use_incoming:
                 old = c.execute("SELECT * FROM items WHERE uid=?", (r["item_uid"],)).fetchone()
                 uid = self._insert_item(c, json.loads(r["payload"]), old["origin"], r["import_id"],
                                         c.execute("SELECT max(version) FROM items WHERE project=? AND ext_id=?", (old["project"], old["ext_id"])).fetchone()[0] + 1)
                 c.execute("UPDATE items SET superseded=1 WHERE project=? AND ext_id=? AND uid<>?", (old["project"], old["ext_id"], uid))
             c.execute("UPDATE import_conflicts SET state=? WHERE id=?", ("replaced" if use_incoming else "kept", conflict_id))
-            self._event(c, "item", r["item_uid"], "resolve_import", None, {"conflict": conflict_id, "new_uid": uid}, actor)
+            self._event(c, "item", r["item_uid"], "resolve_import", None, {"conflict": conflict_id, "new_uid": uid}, actor, note=asked.strip() or None)
             if uid is not None:
-                self._event(c, "item", uid, "supersede", self._snapshot(c, r["item_uid"]), self._snapshot(c, uid), actor)
+                self._event(c, "item", uid, "supersede", self._snapshot(c, r["item_uid"]), self._snapshot(c, uid), actor, note=asked.strip() or None)
             return uid
 
     @staticmethod
@@ -638,13 +640,17 @@ class Store:
                           {"uid": uid, "entity": entity, "current_revision": have, "attempt": attempt, "event": eid}, 409)
 
     def decide(self, uid: int, action: str, revision: int, final: dict | None = None, route: str | None = None, seen: dict | None = None,
-               actor: str = "user", session: str | None = None) -> dict:
-        """Accept, reject, hold, reset or edit one item. `seen` states which marked-proof position was on screen."""
+               actor: str = "user", session: str | None = None, note: str = "") -> dict:
+        """Accept, reject, hold, reset or edit one item. `seen` states which marked-proof position was on screen.
+        Whoever is not the user only copies an answer the user has given elsewhere; `note` says where, and is kept in the record."""
         if action not in ACTIONS:
             raise StoreError("bad_action", "その操作には対応していません。", action)
         if route is not None and route not in ROUTES:
             raise StoreError("bad_route", "出力先の指定が正しくありません。", route)
+        if actor != "user" and not note.strip():
+            raise StoreError("no_answer", "本人がどこで答えたかを書かずに、採否は記録できません。")
         with self.tx() as c:
+            self._untouched(c, uid, actor)
             before = self._snapshot(c, uid)
             d = before["decision"]
             conflict = self._stale_revision(c, "item", uid, d["revision"], revision, {"action": action, "final": final, "route": route}, actor, session)
@@ -673,7 +679,7 @@ class Store:
                 c.execute("UPDATE decisions SET status=?, edited=?, final=?, route=?, needs_recheck=?, based_on=?, revision=revision+1, updated_at=? WHERE item_uid=?",
                           (status, int(edited), dumps(new_final), route or d["route"], recheck,
                            dumps({k: src[k] for k in ("clean", "marked") if k in src} if status == "accepted" and action != "route" else d["based_on"]), now(), uid))
-                self._event(c, "item", uid, action, before, self._snapshot(c, uid), actor, session)
+                self._event(c, "item", uid, action, before, self._snapshot(c, uid), actor, session, note=note.strip() or None)
         if conflict:
             raise conflict
         return self.item(uid)

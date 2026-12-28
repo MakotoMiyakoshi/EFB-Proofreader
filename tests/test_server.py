@@ -96,6 +96,11 @@ def test_changes_by_claude_are_marked_and_stop_where_the_user_has_worked(env):
     c.post("/api/items/1/decision", json={"action": "reset", "revision": 1}, headers=W)
     r = c.post("/api/items/1/withdraw", json={"reason": "誤り", "by": "claude"}, headers=W)
     assert r.status_code == 409 and r.json()["error"]["code"] == "touched" and len(s.store.items("ch01")) == n
+    said = {"action": "reject", "revision": 0, "by": "claude"}
+    assert c.post("/api/items/2/decision", json=said, headers=W).json()["error"]["code"] == "no_answer"
+    assert c.post("/api/items/2/decision", json={**said, "note": "一覧表での本人の回答"}, headers=W).json()["item"]["decision"]["status"] == "rejected"
+    e = s.store.history("item", 2)[-1]
+    assert (e["actor"], e["note"]) == ("claude", "一覧表での本人の回答")
 
 
 def test_decide_conflict_and_undo_over_http(env):

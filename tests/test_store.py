@@ -371,6 +371,39 @@ def test_withdrawn_candidate_leaves_the_work_and_stays_in_the_record(store):
         store.undo()  # nothing the user has done
 
 
+def test_an_answer_given_elsewhere_is_copied_with_its_source(store):
+    [a] = add(store, payload("X01"))
+    with pytest.raises(StoreError) as e:
+        store.decide(a, "accept", 0, actor="claude", note=" ")
+    assert e.value.code == "no_answer" and store.item(a)["decision"]["status"] == "pending"
+    it = store.decide(a, "accept", 0, seen={"anchor_revision": 1, "by": "transcribed"}, actor="claude", note="一覧表での本人の回答")
+    assert it["exportable"] and it["anchors"]["marked"]["evidence"]["verified_by"] == "transcribed"
+    last = store.history("item", a)[-1]
+    assert (last["action"], last["actor"], last["note"], last["after"]["decision"]["status"]) == ("accept", "claude", "一覧表での本人の回答", "accepted")
+    with pytest.raises(StoreError):
+        store.undo()  # it is no step of the user, who can still decide otherwise
+    store.decide(a, "reset", it["decision"]["revision"])
+    with pytest.raises(StoreError) as e:
+        store.decide(a, "accept", it["decision"]["revision"] + 1, actor="claude", note="一覧表での本人の回答")
+    assert e.value.code == "touched" and store.item(a)["decision"]["status"] == "pending"
+
+
+def test_an_accepted_candidate_is_reworded_only_when_the_user_asked(store):
+    [a] = add(store, payload("X01"))
+    store.decide(a, "accept", 0)
+    store.import_items("b.jsonl", "e" * 64, [payload("X01", target="別の語")])
+    [k] = store.open_conflicts("ch01")
+    with pytest.raises(StoreError):
+        store.resolve_conflict(k["id"], True, actor="claude", asked=" ")
+    new = store.resolve_conflict(k["id"], True, actor="claude", asked="本人の依頼（1月1日）")
+    [i] = store.items("ch01")
+    assert (i["uid"], i["target"], i["decision"]["status"]) == (new, "別の語", "pending")
+    [e] = store.history("item", new)
+    assert (e["action"], e["actor"], e["note"]) == ("supersede", "claude", "本人の依頼（1月1日）")
+    assert e["before"]["decision"]["status"] == "accepted" and e["before"]["decision"]["final"]["target"] == "新しい語"
+    assert store.item(a)["decision"]["status"] == "accepted"  # the old version is kept as it was
+
+
 def test_only_the_user_changes_what_the_user_has_worked_on(store):
     [a] = add(store, payload("X01"))
     store.decide(a, "accept", 0)
