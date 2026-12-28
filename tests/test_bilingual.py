@@ -468,3 +468,25 @@ def test_monotone_and_rising():
         e[r, c] = 0.8 if c != 5 else 0.3
     e[2, 1] = 0.2
     assert bl._monotone(e, np.ones(6))[2] in (1, 2)
+
+
+def test_the_appendices_are_told_apart_by_their_headings():
+    from efb_proofreader.model import Char, Line, SheetGeom, SheetText
+    from efb_proofreader.tasks import _appendices
+
+    def sheet(n, *lines):  # (side, text, size, role)
+        st = SheetText(n, SheetGeom(0, (0, 0, 900, 600), 900, 600))
+        for side, text, size, role in lines:
+            no = 1 + sum(ln.side == side and ln.role == role for ln in st.lines) if role == "body" else None
+            st.lines.append(Line(side, len(st.chars), len(st.chars) + len(text), (0, 0, 1, 1), role, no))
+            st.chars += [Char(c, ((0, 0),) * 4, len(st.lines) - 1, size=size) for c in text]
+        return st
+
+    text = "本文の行が続きます。付録Bも見よ。"
+    parts = _appendices([
+        sheet(1, ("left", "前の章の終わり" * 3, 9, "body"), ("right", "付録A　はじめの付録", 10, "body"), ("right", text, 9, "body")),
+        sheet(2, ("left", "付録A　柱", 7, "header"), ("left", text, 9, "body"), ("right", "付録Bの続きではない行", 9, "body"), ("right", text, 9, "body")),
+        sheet(3, ("left", text, 9, "body"), ("right", "付 録 C　つぎの付録", 10, "body"), ("right", text, 9, "body")),
+    ])
+    assert [[(st.sheet, sorted({ln.side for ln in st.lines})) for st in p] for p in parts] == [[(1, ["left", "right"]), (2, ["left", "right"]), (3, ["left"])], [(3, ["right"])]]
+    assert _appendices([sheet(1, ("left", text, 9, "body"))])[0][0].sheet == 1 and _appendices([]) == [[]]

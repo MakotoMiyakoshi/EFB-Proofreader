@@ -319,3 +319,9 @@ def test_underlining_is_an_instruction_and_not_a_change(tmp_path):
     assert r.ids == ["U1"] and not r.excluded
     text = words(body(out))
     assert text.count("強調する語") >= 2 and "〔下線を引く〕" in text and "〔削除〕" not in text
+
+
+def test_the_appendix_has_its_own_name():
+    from efb_proofreader.outputs import _short
+    assert X.chapter_label("appendix") == "付録" and X.chapter_label("ch11") == "第11章"
+    assert _short("appendix-M001") == "M001" and _short("ch07-M001") == "M001" and _short("T07-001") == "T07-001"

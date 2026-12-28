@@ -263,6 +263,18 @@ def test_moving_a_place_reopens_and_undo_puts_it_back(store):
     assert it["decision"]["status"] == "accepted" and it["anchors"]["marked"]["rect"] == [0, 0, 9, 9] and it["exportable"]
 
 
+def test_confirming_a_place_keeps_the_acceptance(store):
+    uid, = add(store, payload())
+    store.set_anchor(uid, [anchor("marked", MARKED, "ambiguous")], 0)
+    store.decide(uid, "accept", 1, seen={"anchor_revision": 2})
+    before = store.item(uid)
+    assert before["decision"]["status"] == "accepted" and before["blocked"] == ["position"]
+    it = store.set_anchor(uid, [{**before["anchors"]["marked"], "status": "verified"}], before["decision"]["revision"], confirmed=True)
+    assert it["decision"]["status"] == "accepted" and not it["decision"]["needs_recheck"] and it["exportable"]
+    it = store.undo()["item"]
+    assert it["decision"]["status"] == "accepted" and it["blocked"] == ["position"]
+
+
 def test_snapshot_is_a_complete_database(store, tmp_path):
     uid, = add(store, payload())
     store.decide(uid, "accept", 0)

@@ -185,7 +185,7 @@ def chapter_label(value: Any) -> str:
         return f"第{match.group(1)}章"
     if match := re.fullmatch(r"app-?([A-Za-z])", text):
         return f"付録{match.group(1).upper()}"
-    return "前付" if text == "front" else text
+    return {"front": "前付", "appendix": "付録"}.get(text, text)
 
 
 def row_chapter(row: dict, meta: dict) -> str:

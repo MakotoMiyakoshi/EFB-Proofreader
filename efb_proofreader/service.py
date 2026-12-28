@@ -24,6 +24,7 @@ from .config import Workspace, write_atomic
 from .store import SCHEMA_VERSION, Store, StoreError, now, payload_sha
 from .workers import Workers
 
+APPENDIX = "appendix"  # chapter key of the proof that holds all appendices of the book
 SCALES = (0.25, 0.5, 1.0, 1.5, 2.0, 2.78, 3.5, 4.5, 6.0)
 IMAGE_BUDGET = 3_000_000_000
 _HERE = Path(__file__).resolve().parent
@@ -419,12 +420,14 @@ class Service:
     def _segments(self, job: Job, ch: str, clean: str, english: str, force: bool) -> None:
         out = self.seg_path(clean, english)
         c = next(c for c in self.store.chapters() if c["ch"] == ch)
-        rng = c["english_range"]
-        if not rng:
+        rng, parts = c["english_range"], []
+        if not rng or ch == APPENDIX:
             p = self._cache("seg", f"ranges_{english[:16]}.json")
             if not p.exists():
                 write_atomic(p, json.dumps(self.workers.batch.run("english_ranges", self.copy_of(english), timeout=300)).encode())
-            rng = json.loads(p.read_text()).get(ch)
+            ranges = json.loads(p.read_text())
+            parts = [r for k, r in ranges.items() if k.startswith("app-")] if ch == APPENDIX else []
+            rng = rng or ([min(r[0] for r in parts), max(r[1] for r in parts)] if parts else ranges.get(ch))
             if not rng:
                 self._warn(ch, "no_english", "英語原著の該当範囲が分かりません。")
                 return
@@ -436,7 +439,7 @@ class Service:
         n = self.store.document(clean)["sheets"]
         texts = [str(self.text_path(clean, i)) for i in range(1, n + 1) if self.text_path(clean, i).exists()]
         draft = cfg.draft if cfg and cfg.draft and Path(cfg.draft).exists() else None
-        self.workers.batch.run("segments", self.copy_of(english), rng[0], rng[1], texts, draft, str(out), timeout=600)
+        self.workers.batch.run("segments", self.copy_of(english), rng[0], rng[1], texts, draft, str(out), parts, timeout=600)
 
     def _read_original(self, job: Job, ch: str, english: str, force: bool) -> None:
         rng = next(c for c in self.store.chapters() if c["ch"] == ch)["english_range"]
@@ -615,7 +618,7 @@ class Service:
                 anchors = self.workers.fast.run("place_from_selection", doc, body["sheet"], body["side"], rng, body.get("rect"), it["edge"], self.context(it["chapter"]))["anchors"]
             except ValueError as e:
                 raise StoreError("bad_place", str(e)) from e
-        return self.store.set_anchor(uid, anchors, body["revision"], session=body.get("session"))
+        return self.store.set_anchor(uid, anchors, body["revision"], session=body.get("session"), confirmed=bool(body.get("confirm")))
 
     # ---- candidates -------------------------------------------------------------------------
 

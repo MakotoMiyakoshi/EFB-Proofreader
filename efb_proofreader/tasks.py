@@ -9,8 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import pymupdf
@@ -439,9 +442,37 @@ def english_ranges(path: str) -> dict:
     return {k: list(v) for k, v in bilingual.chapter_ranges(path).items()}
 
 
-def segments(english: str, first: int, last: int, text_paths: list[str], draft: str | None, out: str) -> dict:
+_APPENDIX_HEAD = re.compile(r"\s*付\s*録\s*[A-ZＡ-Ｚ]")
+
+
+def _appendices(sheets: list) -> list[list]:
+    """The pages of each appendix. Each begins on a page of its own, whose first line is a heading larger than the text."""
+    usual = median([c.size for st in sheets for ln in st.lines if ln.role == "body" for c in st.chars[ln.start:ln.end]] or [0])
+    parts: list[list] = [[]]
+    begun = False
+    for st in sheets:
+        for side in ("left", "single", "right"):
+            lines = [ln for ln in st.lines if ln.side == side]
+            if any(ln.role == "body" and ln.no == 1 and _APPENDIX_HEAD.match(st.line_text(ln)) and median(c.size for c in st.chars[ln.start:ln.end]) > 1.05 * usual for ln in lines):
+                if begun:
+                    parts.append([])
+                begun = True
+            if lines and parts[-1] and parts[-1][-1].sheet == st.sheet:
+                parts[-1][-1].lines.extend(lines)
+            elif lines:
+                parts[-1].append(replace(st, lines=lines))
+    return parts
+
+
+def segments(english: str, first: int, last: int, text_paths: list[str], draft: str | None, out: str, appendices: list | None = None) -> dict:
     from . import bilingual
-    al = bilingual.align_chapter_full(english, (first, last), [_sheet_text(p) for p in text_paths], draft)
+    sheets = [_sheet_text(p) for p in text_paths]
+    if appendices:  # the two editions need not use the same letters: equation numbers and equal text show what belongs together
+        fit = lambda al: (sum(s.method in ("number", "text") for s in al.segments), al.stats.get("body_lines_linked", 0))  # noqa: E731
+        found = [max((bilingual.align_chapter_full(english, (a, b), part) for a, b in appendices), key=fit) for part in _appendices(sheets)]
+        al = bilingual.Alignment([s for f in found for s in f.segments], [g for f in found for g in f.gaps], {"parts": [f.stats for f in found]})
+    else:
+        al = bilingual.align_chapter_full(english, (first, last), sheets, draft)
     _dump(out, al.to_json())
     return {"segments": len(al.segments), "gaps": len(al.gaps)}
 

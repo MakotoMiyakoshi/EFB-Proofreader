@@ -592,15 +592,15 @@ class Store:
             if changed:
                 self._event(c, "item", uid, "locate", before["anchors"], self._snapshot(c, uid)["anchors"], actor)
 
-    def set_anchor(self, uid: int, anchors: list[dict], revision: int, actor: str = "user", session: str | None = None) -> dict:
-        """Position chosen by the user. It re-opens an accepted item, because the output would change."""
+    def set_anchor(self, uid: int, anchors: list[dict], revision: int, actor: str = "user", session: str | None = None, confirmed: bool = False) -> dict:
+        """Position chosen by the user. Moving it re-opens an accepted item; confirming the place that was shown (`confirmed`) does not."""
         with self.tx() as c:
             before = self._snapshot(c, uid)
             conflict = self._stale_revision(c, "item", uid, before["decision"]["revision"], revision, {"anchors": anchors}, actor, session)
             if not conflict:
                 for a in anchors:
                     self._write_anchor(c, uid, a)
-                reopen = before["decision"]["status"] == "accepted"
+                reopen = before["decision"]["status"] == "accepted" and not confirmed
                 c.execute("UPDATE decisions SET revision=revision+1, status=?, needs_recheck=?, updated_at=? WHERE item_uid=?",
                           ("pending" if reopen else before["decision"]["status"], int(reopen or before["decision"]["needs_recheck"]), now(), uid))
                 after = self._snapshot(c, uid)

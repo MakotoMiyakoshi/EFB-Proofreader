@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .service import Job, Service, error_place
+from .service import APPENDIX, Job, Service, error_place
 from .store import StoreError, now
 
 KINDS = {"pdf": ("注釈入りPDF", ".pdf"), "submission": ("訂正一覧_提出用", ".docx"), "internal": ("照合表_内部用", ".docx"), "excel": ("全件控え_内部用", ".xlsx")}
@@ -27,7 +27,7 @@ MIN_FREE = 500_000_000
 
 def _short(item_id: str) -> str:
     head, _, tail = item_id.partition("-")
-    return tail if tail and head.startswith("ch") else item_id
+    return tail if tail and (head.startswith("ch") or head == APPENDIX) else item_id
 
 
 def _names(items: list[dict]) -> dict[str, str]:
