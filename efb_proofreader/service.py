@@ -93,6 +93,7 @@ class Service:
         self._original: tuple[Any, str] = (None, "")  # (time and size, fingerprint) of the checked English text
         self._previews: "OrderedDict[str, dict]" = OrderedDict()
         self._image_locks: dict[str, threading.Lock] = {}
+        self._locate_locks: dict[str, threading.Lock] = {}
         self._warnings: dict[str, list[dict]] = {}
         self._closing = threading.Event()
         self._backed_up = 0
@@ -469,19 +470,18 @@ class Service:
     def _locate(self, job: Job, ch: str) -> None:
         if not self.store.sources(ch).get("clean"):
             return
-        uids = self.store.unlocated(ch)
-        if not uids:
-            return
-        ctx = self.context(ch)
-        by_id: dict[str, int] = {}
-        calls = []
-        for u in uids:
-            it = self.store.item(u)
-            p = {k: it[k] for k in ("quote", "before", "after", "sheet", "side", "printed", "edge")}
-            p["uid"] = u
-            by_id[str(u)] = u
-            calls.append((p, ctx))
-        self._run(job, "候補の位置を確かめています", "locate", calls, lambda a, r: self.store.put_located(a[0]["uid"], r))
+        with self._locate_locks.setdefault(ch, threading.Lock()):  # one after the other: the next job finds the work of this one done
+            uids = self.store.unlocated(ch)
+            if not uids:
+                return
+            ctx = self.context(ch)
+            calls = []
+            for u in uids:
+                it = self.store.item(u)
+                p = {k: it[k] for k in ("quote", "before", "after", "sheet", "side", "printed", "edge")}
+                p["uid"] = u
+                calls.append((p, ctx))
+            self._run(job, "候補の位置を確かめています", "locate", calls, lambda a, r: self.store.put_located(a[0]["uid"], r))
 
     def new_item(self, body: dict) -> dict:
         ch, kind = body["ch"], body["kind"]

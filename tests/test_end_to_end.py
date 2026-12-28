@@ -114,7 +114,10 @@ def test_new_wording_under_a_known_id_starts_pending_and_is_located(ready):
     [c] = s.store.open_conflicts("ch01")
     r = s.resolve_conflict(c["id"], True)
     assert r["job"] and not s.store.open_conflicts("ch01")
+    for _ in range(4):
+        s.start_job("locate", "ch01", lambda j: s._locate(j, "ch01"), exclusive=False)
     settle(s)
+    assert [e["action"] for e in s.store.history("item", r["item"]["uid"])] == ["supersede", "locate"]  # five jobs, one search
     new = next(i for i in s.store.items("ch01") if i["id"] == "E03")
     assert new["uid"] == r["item"]["uid"] != old["uid"] and new["decision"]["status"] == "pending" and new["target"] == "直した挿入文"
     assert new["position"] == "proposed" and new["anchors"]["marked"]["rect"] == old["anchors"]["marked"]["rect"]
