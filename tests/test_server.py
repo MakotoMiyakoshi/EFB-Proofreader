@@ -172,3 +172,15 @@ def test_many_marks_change_at_once(env):
     assert c.post(url, json={**ask, "request": "request-3"}, headers=W).status_code == 409  # nothing left as it was
     for bad in ({"status": "agreed", "request": "request-4", "notes": [[uids[0], 2]]}, {**ask, "notes": []}, {**ask, "notes": [[1]]}, {**ask, "notes": [["x", 1]]}):
         assert c.post(url, json=bad, headers=W).status_code == 400
+
+
+def test_confirming_an_uncertain_place_leaves_the_item_accepted(env):
+    s, app, c = env
+    sign_in(s, c)
+    s.store.put_located(1, [anchor("clean", CLEAN), anchor("marked", MARKED, "ambiguous")])
+    it = c.post("/api/items/1/decision", json={"action": "accept", "revision": 0}, headers=W).json()["item"]
+    assert it["decision"]["status"] == "accepted" and it["blocked"] == ["position"]
+    r = c.post("/api/items/1/anchor", json={"revision": it["decision"]["revision"], "confirm": True}, headers=W)
+    assert r.status_code == 200, r.text
+    it = r.json()["item"]
+    assert it["decision"]["status"] == "accepted" and it["position"] == "verified" and it["exportable"] and not it["blocked"]
