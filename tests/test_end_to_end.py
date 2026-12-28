@@ -11,7 +11,7 @@ import pytest
 
 from efb_proofreader import config, demo
 from efb_proofreader.store import StoreError
-from efb_proofreader.outputs import Outputs
+from efb_proofreader.outputs import Outputs, _formula_area
 from efb_proofreader.service import Service
 from efb_proofreader.workers import Workers
 
@@ -193,3 +193,15 @@ def test_looking_again_at_the_marks_changes_nothing(ready):
         want = {n["uid"] for n in before if n["status"] == status and (status == "rejected" or n["colour"] != "red") and n["origin"] == "ink" and n["kind"] not in ("stamp", "crossed_out")}
         assert {m["uid"] for m in j.result["marks"]} == want
     assert s.store.notes("ch01") == before and all(j["result"] is None for j in s.state()["jobs"])
+
+
+def test_picture_of_a_formula_shows_all_its_rows():
+    rows = [("これは式の前の普通の文である", 100), ("x = 1 （2.3）", 130), ("a = b + c", 150), ("+ d （2.4）", 170), ("と書くことができる", 200)]
+    chars, lines = [], []
+    for s, y in rows:
+        lines.append({"side": "left", "no": 1, "role": "body", "rect": [50, y, 50 + 10 * len(s), y + 10], "from": len(chars), "to": len(chars) + len(s)})
+        chars += [[c, 50 + 10 * k, y, 60 + 10 * k, y + 10] for k, c in enumerate(s)]
+    t = {"lines": lines, "chars": chars}
+    number = lines[3]["rect"]
+    assert _formula_area(t, "left", [number[2] - 30, 171, number[2], 179]) == [44, 145, 146, 185]  # both rows, not the formula above with its own number
+    assert _formula_area(t, "left", [60, 101, 80, 109]) is None and _formula_area(t, "right", number) is None

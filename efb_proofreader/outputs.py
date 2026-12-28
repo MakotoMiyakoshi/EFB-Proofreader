@@ -7,6 +7,7 @@ read back and checked, and only then given its final, new name. Older results ar
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ KINDS = {"pdf": ("注釈入りPDF", ".pdf"), "submission": ("訂正一覧_提出
 PURPOSES = ("preview", "trial", "candidate")
 REASONS = {"version": "別の版に対する判断です。現在の版で確かめてください。", "position": "紙面での位置が確認されていません。位置を確認するか、「別紙のみ」にしてください。"}
 MIN_FREE = 500_000_000
+_NUMBERED = re.compile(r"[（(][A-Z]?[\d.]+[a-z]?[）)]\*?$")  # the number of a formula ends its line
 _NO_PLACE = re.compile(r"[A-Za-z]+\d*-\d+-[0-9a-f]{6,}|用語|訳注|下線|出版社の照会")
 
 
@@ -49,6 +51,28 @@ def _landmark(a: dict) -> str:
     if not a.get("rect"):
         return ""
     return f"紙面の上端から約{a['rect'][1] * 25.4 / 72:.0f} mm、左端から約{a['rect'][0] * 25.4 / 72:.0f} mm"
+
+
+def _formula_area(text: dict, side: str, rect: list[float]) -> list[float] | None:
+    """The whole printed formula around a place, which is often no more than the formula's number. None if the place lies in a line of prose.
+    Neighbouring rows belong to it as long as they are neither prose nor a formula with a number of its own."""
+    lines = []
+    for ln in text.get("lines", []):
+        s = "".join(c[0] for c in text["chars"][ln["from"]:ln["to"]]).strip()
+        if s and ln["side"] == side and ln["role"] not in ("header", "folio"):
+            lines.append((ln["rect"], sum("\u3041" <= c <= "\u30fa" or "\u4e00" <= c <= "\u9fff" for c in s) > len(s) / 5, bool(_NUMBERED.search(s))))
+    lines.sort(key=lambda x: x[0][1])
+    x, y = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
+    own = [k for k, (r, _, _) in enumerate(lines) if r[0] <= x <= r[2] and r[1] <= y <= r[3]]
+    if not own or lines[own[0]][1]:
+        return None
+    first = last = own[0]
+    while first > 0 and not any(lines[first - 1][1:]) and lines[first][0][1] - lines[first - 1][0][3] < 16:
+        first -= 1
+    while last + 1 < len(lines) and not any(lines[last + 1][1:]) and lines[last + 1][0][1] - lines[last][0][3] < 16:
+        last += 1
+    r = [ln[0] for ln in lines[first:last + 1]]
+    return [min(v[0] for v in r) - 6, min(v[1] for v in r) - 5, max(v[2] for v in r) + 6, max(v[3] for v in r) + 5]
 
 
 def _framed(a: dict) -> bool:
@@ -242,7 +266,10 @@ class Outputs:
             if i["kind"] == "equation" and sha and a.get("rect") and a["document_sha"] == sha:
                 r = a["rect"]
                 try:
-                    out[i["uid"]] = self.s.workers.batch.run("crop", self.s.copy_of(sha), a["sheet"], [r[0] - 20, r[1] - 12, r[2] + 20, r[3] + 12], 3.0, str(tmp / f"eq{i['uid']}.png"))
+                    text = self.s.text(sha, a["sheet"])
+                    text = text if isinstance(text, dict) else json.loads(text.read_text(encoding="utf-8"))
+                    area = _formula_area(text, a["side"], r) or [r[0] - 20, r[1] - 12, r[2] + 20, r[3] + 12]
+                    out[i["uid"]] = self.s.workers.batch.run("crop", self.s.copy_of(sha), a["sheet"], area, 3.0, str(tmp / f"eq{i['uid']}.png"))
                 except Exception as e:  # noqa: BLE001
                     self.s.log.write("crop_failed", where=error_place(e))
         return out
