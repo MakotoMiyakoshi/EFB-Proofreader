@@ -2,6 +2,8 @@
 
 import json
 
+from types import SimpleNamespace
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -202,6 +204,19 @@ def test_confirming_an_uncertain_place_leaves_the_item_accepted(env):
     assert r.status_code == 200, r.text
     it = r.json()["item"]
     assert it["decision"]["status"] == "accepted" and it["position"] == "verified" and it["exportable"] and not it["blocked"]
+
+
+def test_a_place_given_by_the_assistant_is_only_a_proposal(env):
+    s, app, c = env
+    sign_in(s, c)
+    s.context = lambda ch: {}
+    s.workers = SimpleNamespace(fast=SimpleNamespace(run=lambda *a, **k: {"anchors": [anchor("marked", MARKED, "verified")]}))
+    place = {"by": "claude", "revision": 0, "doc": MARKED, "sheet": 1, "side": "left", "rect": [1, 1, 5, 5]}
+    it = c.post("/api/items/1/anchor", json=place, headers=W).json()["item"]
+    assert it["anchors"]["marked"]["status"] == "proposed" and it["decision"] == {**it["decision"], "status": "pending", "revision": 0}
+    assert c.post("/api/items/1/anchor", json={"by": "claude", "revision": 0, "confirm": True}, headers=W).status_code == 409
+    c.post("/api/items/1/decision", json={"action": "accept", "revision": 0}, headers=W)
+    assert c.post("/api/items/1/anchor", json={**place, "revision": 1}, headers=W).status_code == 409  # the user has judged it
 
 
 def test_index_terms_are_accepted_apart_from_corrections(env):

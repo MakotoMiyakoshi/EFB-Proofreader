@@ -75,6 +75,7 @@ class NewItem(Place):
 
 class Anchor(Body):
     revision: int
+    by: Literal["user", "claude"] = "user"
     confirm: bool = False
     doc: str | None = None
     sheet: int | None = None
@@ -230,7 +231,7 @@ def create_app(service: Service, on_shutdown=None) -> Starlette:
         b = await body(r, Anchor)
         if not b["confirm"] and (b["sheet"] is None or b["side"] is None):
             raise StoreError("bad_place", "場所が指定されていません。")
-        return {"item": await call(s.move_anchor, r.path_params["uid"], {**b, "session": _session(r)})}
+        return {"item": await call(s.move_anchor, r.path_params["uid"], {**b, "session": _session(r)}, _by(b))}
 
     async def withdraw(r):
         b = await body(r)

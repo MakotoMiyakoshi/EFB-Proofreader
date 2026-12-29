@@ -602,10 +602,12 @@ class Service:
             raise StoreError("nothing", "変更できる朱書きがありません。画面を読み込み直してください。", None, 409)
         return {"notes": [n for n in self.store.notes(ch) if n["uid"] in done], "left": len(wanted) - len(done)}
 
-    def move_anchor(self, uid: int, body: dict) -> dict:
+    def move_anchor(self, uid: int, body: dict, actor: str = "user") -> dict:
         it = self.store.item(uid)
         src = self.store.sources(it["chapter"])
         if body.get("confirm"):
+            if actor != "user":
+                raise StoreError("user_only", "位置の確認は本人だけができます。", None, 409)
             m = it["anchors"].get("marked")
             if not m or not m["quads"] or m["document_sha"] != src.get("marked"):
                 raise StoreError("no_place", "確認できる位置がありません。紙面で場所を指定してください。", None, 409)
@@ -619,6 +621,11 @@ class Service:
                 anchors = self.workers.fast.run("place_from_selection", doc, body["sheet"], body["side"], rng, body.get("rect"), it["edge"], self.context(it["chapter"]))["anchors"]
             except ValueError as e:
                 raise StoreError("bad_place", str(e)) from e
+        if actor != "user":  # a proposal for the user to confirm; it never counts as the user's own choice
+            if it["decision"]["status"] != "pending" or it["decision"]["revision"] != body["revision"]:
+                raise StoreError("touched", "本人が扱った項目の位置は変更できません。", None, 409)
+            self.store.put_located(uid, [{**a, "status": "proposed"} for a in anchors], actor)
+            return self.store.item(uid)
         return self.store.set_anchor(uid, anchors, body["revision"], session=body.get("session"), confirmed=bool(body.get("confirm")))
 
     # ---- candidates -------------------------------------------------------------------------
