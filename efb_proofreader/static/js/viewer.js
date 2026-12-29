@@ -8,6 +8,9 @@ const MIN_K = 0.35, MAX_K = 9, CONTEXT = 12;
 const SELECTABLE = new Set(['body', 'header', 'figure']); // not folios, the slug line or the crop-mark area
 const isWord = (c) => (/[\u30a0-\u30ff]/.test(c) ? 'kata' : /[\u4e00-\u9fff々]/.test(c) ? 'kanji' : /[\u3040-\u309f]/.test(c) ? 'hira' : /[A-Za-z0-9.\-]/.test(c) ? 'latin' : c);
 
+/** Lines as one text for the clipboard: Japanese runs on, Latin words keep a space, a word divided at the end of a line is closed up. */
+const joinLines = (a, b) => (a.endsWith('\u00ad') ? a.slice(0, -1) + b : /[!-,.-~]$/.test(a) && /^[!-~]/.test(b) ? `${a} ${b}` : a + b);
+
 export class Viewer {
   /**
    * opts: name, selectable, draw(svgGroup, painted), onPick(pt, event), onSelect(selection|null),
@@ -282,18 +285,20 @@ export class Viewer {
     const own = t.lines.filter((l) => l.side === side && SELECTABLE.has(l.role || 'body'));
     const lines = own.filter((l) => l.to > a && l.from < b);
     const quads = [];
-    let quote = '';
+    let quote = '', copy = '';
     for (const l of lines) {
       const cs = t.chars.slice(Math.max(a, l.from), Math.min(b, l.to));
       if (!cs.length) continue;
-      quote += cs.map((c) => c[0]).join('');
+      const part = cs.map((c) => c[0]).join('');
+      quote += part;
+      copy = joinLines(copy, part);
       quads.push(rectQuad(cs.map((c) => [c[1], c[2], c[3], c[4]]).reduce(union, null)));
     }
     if (!quads.length) { this.select(null); return; }
     const join = (lo, hi) => own.map((l) => t.chars.slice(Math.max(lo, l.from), Math.max(Math.max(lo, l.from), Math.min(hi, l.to))).map((c) => c[0]).join('')).join('');
     const leaf = t.leaves.find((l) => l.side === side);
     this.select({
-      type: 'text', sha: p.sha, sheet: p.sheet, side, printed: leaf ? leaf.printed : null, from: a, to: b, quote,
+      type: 'text', sha: p.sha, sheet: p.sheet, side, printed: leaf ? leaf.printed : null, from: a, to: b, quote, copy,
       before: join(a - CONTEXT * 3, a).slice(-CONTEXT), after: join(b, b + CONTEXT * 3).slice(0, CONTEXT),
       quads, rect: quads.map(quadRect).reduce(union, null), line_no: lines[0].no, mapped: !!t.mapped,
     });

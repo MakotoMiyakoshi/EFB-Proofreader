@@ -175,12 +175,21 @@ function makeFrom(i) {
   if (narrow.matches) setPane('decision');
   openForm(sel, kind, edge);
 }
+/** Put the chosen text of the page on the clipboard; the choice stays. */
+async function copySelection() {
+  const sel = W.jp.selection;
+  if (!sel) return;
+  if (sel.type !== 'text' || isImage(sel)) { toast('この箇所は画像なので、文字をコピーできません。', 'warn'); return; }
+  try { await navigator.clipboard.writeText(sel.copy); toast('コピーしました。'); } catch { toast('コピーできませんでした。もう一度お試しください。', 'error'); }
+}
 function onSelect(sel) {
   const bar = $('selbar');
+  if (sel) window.getSelection()?.removeAllRanges(); // one choice at a time: Ctrl+C copies what was chosen last
   if (!sel || formOpen()) { bar.hidden = true; return; }
   const item = currentItem(), rect = sel.type === 'rect', image = isImage(sel);
   replace(bar, h('span', { class: 'sel-quote', text: rect ? '矩形' : image ? '画像の文字' : `${sel.quote.length > 24 ? `${sel.quote.slice(0, 22)}…` : sel.quote}` }),
     MAKE.map(([label, kind], i) => ((rect && !forRect(kind)) || (image && kind === 'index') || (kind === 'note' && !canNote(sel)) ? null : keyButton(label, String(i + 1), { class: `k-${kind}`, onclick: () => makeFrom(i) }))),
+    !rect && !image && keyButton('コピー', 'Ctrl+C', { class: 'k-copy', onclick: copySelection }),
     item && item.position !== 'verified' && keyButton(`${item.id} の位置にする`, 'P', { class: 'place', onclick: placeHere }));
   bar.hidden = false;
   placeBar();
@@ -203,6 +212,7 @@ function onKey(e) {
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key, stop = () => { e.preventDefault(); };
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'z') { stop(); if (!e.repeat) undo(); return; }
   if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-5]$/.test(e.code)) { stop(); if (!e.repeat && !saver.busy) setMode(MODES[Number(e.code.slice(5)) - 1][0]); return; }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'c' && isBench(S.mode) && W.jp.selection && !String(window.getSelection())) { stop(); if (!e.repeat) copySelection(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (key === '?') { stop(); if (!e.repeat) showKeys(); return; }
   if (!isBench(S.mode)) return;
