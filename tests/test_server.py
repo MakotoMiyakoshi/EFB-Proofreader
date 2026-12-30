@@ -230,3 +230,28 @@ def test_index_terms_are_accepted_apart_from_corrections(env):
     assert c.post("/api/chapters/ch01/bulk", json={"items": p["ready"]}, headers=W).json() == {"accepted": 2, "left": 0}
     assert s.store.item(u)["decision"]["status"] == "pending"
     assert c.post("/api/chapters/ch01/bulk", json={"items": p["index"]}, headers=W).json() == {"accepted": 1, "left": 0}
+
+
+def test_answers_of_another_screen_come_in_once_and_never_over_the_users_own(env):
+    s, _, c = env
+    sign_in(s, c)
+    s.store.import_items("b", "e" * 64, [payload("X03"), payload("X04"), payload("X05"), payload("X06")])
+    s.store.decide(3, "reject", 0)
+    rows = [{"id": "X01", "status": "accepted", "proposal": "新しい語"}, {"id": "X02", "status": "modified", "final": "直した語", "comment": "語順"}, {"id": "X03", "status": "accepted"},
+            {"id": "X04", "status": "rejected"}, {"id": "X05", "status": "accepted", "proposal": "前の案"}, {"id": "X06", "status": "pending"}, {"id": "X99", "status": "accepted"},
+            {"id": "X04", "status": "accepted"}, {"id": "X06b", "status": "?"}, 7]
+    body = json.dumps({"chapter": "ch01", "answers": rows}).encode()
+    p = c.post("/api/import/preview?name=a.json", content=body, headers=W).json()
+    n = p["counts"]
+    assert p["answers"] and (n["accept"], n["reject"], n["modified"], n["pending"], n["unplaced"], n["left"]) == (2, 1, 1, 1, 0, 6)
+    assert s.store.item(1)["decision"]["status"] == "pending"  # looking changes nothing
+    s.store.decide(4, "hold", 0)  # the user is quicker than the button
+    r = c.post("/api/import/commit", json={"token": p["token"]}, headers=W).json()
+    assert r["answers"] == 2
+    one, two = s.store.item(1), s.store.item(2)
+    assert one["decision"]["status"] == two["decision"]["status"] == "accepted" and two["decision"]["final"]["target"] == "直した語" and one["position"] == "verified"
+    assert [s.store.item(u)["decision"]["status"] for u in (3, 4, 5, 6)] == ["rejected", "held", "pending", "pending"]
+    assert any("a.json" in (e["note"] or "") and "語順" in e["note"] for e in s.store.history("item", 2))
+    again = c.post("/api/import/preview?name=a.json", content=body, headers=W).json()["counts"]
+    assert (again["accept"], again["reject"], again["same"]) == (0, 0, 2)
+    assert c.post("/api/import/preview?name=a.json", content=json.dumps({"chapter": "ch77", "answers": []}).encode(), headers=W).status_code == 400

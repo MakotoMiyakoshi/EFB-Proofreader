@@ -70,7 +70,7 @@ export const api = {
   job: (id) => get(`/api/jobs/${enc(id)}`).then((r) => r.job),
   // The bytes go out untouched, so that the server can name the line where an encoding is wrong.
   importPreview: (file) => post(`/api/import/preview?name=${enc(file.name)}`, file, { raw: true, timeout: 60000 }),
-  importCommit: (token, allowPartial) => post('/api/import/commit', { token, allow_partial: allowPartial }, { timeout: 60000 }),
+  importCommit: (token, allowPartial) => post('/api/import/commit', { token, allow_partial: allowPartial }, { timeout: 600000 }),
   conflicts: (ch) => get(`/api/chapters/${enc(ch)}/conflicts`).then((r) => r.conflicts),
   resolveConflict: (id, useIncoming) => post(`/api/conflicts/${id}`, { use_incoming: useIncoming }),
   output: (ch) => get(`/api/chapters/${enc(ch)}/output`),

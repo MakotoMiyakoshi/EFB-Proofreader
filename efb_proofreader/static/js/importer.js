@@ -15,10 +15,30 @@ export function pickFile(onFile) {
   input.click();
 }
 
+/** Answers given on another decision screen: show what they would do, then take them over. */
+async function takeAnswers(file, p) {
+  const c = p.counts, n = c.accept + c.reject + c.hold;
+  const ok = await dialog({
+    title: `${p.chapter}　採否画面の答えの取り込み`, wide: true,
+    body: [h('p', { class: 'where', text: file.name }),
+      h('div', { class: 'nums' }, count('採用', c.accept), count('うち文言を直して採用', c.modified), count('却下', c.reject), count('保留', c.hold), count('ここと同じ答え', c.same), count('まだ答えていない', c.pending), count('取り込まない答え', c.left, 'warn')),
+      c.unplaced > 0 && h('p', { text: `採用のうち${c.unplaced}件は、紙面の位置をあとで確かめてください。` }),
+      p.left.length > 0 && h('section', null, h('h3', { text: '取り込まない答え' }), h('div', { class: 'scroll' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, ['ID', '理由'].map((t) => h('th', { scope: 'col', text: t })))),
+        h('tbody', null, p.left.slice(0, 300).map((r) => h('tr', null, h('td', { text: r.id || '—' }), h('td', { text: r.message }))))))),
+      h('p', { class: 'dim', text: 'ここですでに判定した候補は変えません。取り込む前に自動でバックアップします。' })],
+    actions: [{ label: n ? 'やめる' : '閉じる', value: false }, ...(n ? [{ label: `${n}件の答えを取り込む`, value: true, primary: true }] : [])],
+  });
+  if (!ok) return false;
+  toast(`${n}件を取り込んでいます。数十秒かかることがあります。`, 'warn');
+  try { const r = await api.importCommit(p.token, false); toast(`${r.answers}件の答えを取り込みました。${r.left ? `${r.left}件は変更があったため、そのまま残しました。` : ''}`, r.left ? 'warn' : 'info'); } catch (e) { await failed('取り込めませんでした', e); return false; }
+  return true;
+}
+
 /** Resolves to true when something was added. */
 export async function importFile(file) {
   let p;
   try { p = await api.importPreview(file); } catch (e) { await failed('ファイルを読めませんでした', e); return false; }
+  if (p.answers) return takeAnswers(file, p);
   const good = p.counts.new + p.counts.same + p.counts.changed, useful = p.counts.new + p.counts.changed;
   const list = (title, rows, text) => rows.length > 0 && h('section', null, h('h3', { text: `${title}（${rows.length}件）` }), h('div', { class: 'scroll' }, h('table', { class: 'lines' }, h('thead', null, h('tr', null, ['行', 'ID', '内容'].map((t) => h('th', { text: t })))),
     h('tbody', null, rows.slice(0, 300).map((r) => h('tr', null, h('td', { text: r.line ?? '' }), h('td', { text: r.id || '—' }), h('td', { text: text(r) }))))), rows.length > 300 && h('p', { class: 'dim', text: `ほか ${rows.length - 300}件` })));

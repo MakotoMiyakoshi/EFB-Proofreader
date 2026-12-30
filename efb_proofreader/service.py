@@ -19,7 +19,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Callable
 
-from . import __version__, backup, importer, pdfgeo
+from . import __version__, answers, backup, importer, pdfgeo
 from .config import Workspace, write_atomic
 from .store import SCHEMA_VERSION, Store, StoreError, now, payload_sha
 from .workers import Workers
@@ -630,7 +630,42 @@ class Service:
 
     # ---- candidates -------------------------------------------------------------------------
 
+    def _plan_answers(self, d: dict) -> dict:
+        ch = d.get("chapter")
+        if ch not in {c["ch"] for c in self.store.chapters()}:
+            raise StoreError("no_chapter", "答えのファイルにある章が、登録されていません。", str(ch)[:20])
+        now = self.bulk(ch)
+        return {"ch": ch, **answers.plan(d, self.store.items(ch), {r["uid"]: r["anchor_revision"] for r in now["ready"] + now["index"]})}
+
+    def _commit_answers(self, p: dict, actor: str) -> dict:
+        """Take over the answers as they were shown; whatever has changed since then stays as it is."""
+        plan = self._plan_answers(p["answers"])
+        if not plan["apply"]:
+            raise StoreError("nothing", "取り込める答えがありません。", None, 409)
+        self.backup("answers")
+        shown, done, left = p["shown"], 0, 0
+        for a in plan["apply"]:
+            if (a["uid"], a["revision"]) not in shown:
+                left += 1
+                continue
+            seen = {"anchor_revision": a["anchor_revision"], "by": "answers"} if a["anchor_revision"] is not None and a["action"] == "accept" else None
+            try:
+                self.store.decide(a["uid"], a["action"], a["revision"], a["final"], None, seen, actor, None, f"採否画面の答え：{p['name']}" + (f"　{a['comment']}" if a["comment"] else ""))
+                done += 1
+            except StoreError as e:
+                left += 1
+                self.log.write("answer_skipped", uid=a["uid"], code=e.code)
+        return {"answers": done, "left": left, "job": None}
+
     def import_preview(self, name: str, data: bytes) -> dict:
+        given = answers.read(data)
+        if given is not None:
+            plan = self._plan_answers(given)
+            token = secrets.token_urlsafe(18)
+            self._previews[token] = {"name": name, "answers": given, "shown": {(a["uid"], a["revision"]) for a in plan["apply"]}}
+            while len(self._previews) > 5:
+                self._previews.popitem(last=False)
+            return {"token": token, "name": name, "answers": True, "chapter": plan["ch"], "counts": plan["counts"], "left": plan["left"]}
         chapters = {c["ch"]: self.store.sources(c["ch"]) for c in self.store.chapters()}
         known = {}
         for r in self.store.query("SELECT project, ext_id, payload_sha FROM items ORDER BY version"):
@@ -646,6 +681,10 @@ class Service:
         p = self._previews.get(token)
         if p is None:
             raise StoreError("no_preview", "確認画面の有効期限が切れました。ファイルを選び直してください。", None, 409)
+        if "answers" in p:
+            res = self._commit_answers(p, actor)
+            del self._previews[token]
+            return res
         if p["errors"] and not allow_partial:
             raise StoreError("has_errors", f"{p['errors']}行に誤りがあります。正しい行だけを取り込むか、ファイルを直してください。", None, 409)
         if not p["payloads"]:
